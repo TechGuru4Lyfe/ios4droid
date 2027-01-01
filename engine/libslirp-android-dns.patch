@@ -1,0 +1,11 @@
+--- a/src/slirp.c
++++ b/src/slirp.c
+@@ -388,7 +388,7 @@
+ #if defined(__HAIKU__)
+ #define RESOLV_CONF_PATH "/boot/system/settings/network/resolv.conf"
+ #else
+-#define RESOLV_CONF_PATH "/etc/resolv.conf"
++#define RESOLV_CONF_PATH (getenv("QEMU_RESOLV_CONF") ? getenv("QEMU_RESOLV_CONF") : "/etc/resolv.conf") /* Android has no such file */
+ #endif
+ 
+ static int get_dns_addr_cached(void *pdns_addr, void *cached_addr,

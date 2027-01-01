@@ -1,0 +1,18 @@
+[binaries]
+c = ['/home/claude/android/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang']
+cpp = ['/home/claude/android/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang++']
+ar = '/home/claude/android/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar'
+strip = '/home/claude/android/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip'
+pkg-config = '/usr/bin/pkg-config'
+[built-in options]
+c_args = ['-O2','-fPIC','-I/home/claude/android/prefix/include']
+c_link_args = ['-L/home/claude/android/prefix/lib','-Wl,-z,max-page-size=16384']
+[properties]
+sys_root = '/home/claude/android/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64/sysroot'
+pkg_config_libdir = '/home/claude/android/prefix/lib/pkgconfig'
+needs_exe_wrapper = true
+[host_machine]
+system = 'android'
+cpu_family = 'aarch64'
+cpu = 'aarch64'
+endian = 'little'

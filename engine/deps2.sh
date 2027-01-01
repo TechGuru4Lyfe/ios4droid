@@ -1,0 +1,6 @@
+set -e; export PATH=/home/claude/android/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64/bin:/home/claude/android/xb:$PATH; P=/home/claude/android/prefix; cd /home/claude/android/src
+AC="--host=aarch64-linux-android --prefix=$P --disable-shared --enable-static CC=/home/claude/android/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang AR=/home/claude/android/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar RANLIB=/home/claude/android/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ranlib STRIP=/home/claude/android/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+export CFLAGS="-O2 -fPIC -I$P/include" LDFLAGS="-L$P/lib"
+M="--cross-file /home/claude/android/cross.txt --prefix $P --libdir lib --default-library static --buildtype release"
+(cd pixman-0.42.2 && meson setup b $M -Dtests=disabled -Dgtk=disabled -Dlibpng=disabled -Dopenmp=disabled -Da64-neon=disabled && ninja -C b install)
+echo DEPS OK

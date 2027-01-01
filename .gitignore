@@ -1,0 +1,6 @@
+out/
+lib/
+sdk/
+key.jks
+*.apk
+*.ipsw

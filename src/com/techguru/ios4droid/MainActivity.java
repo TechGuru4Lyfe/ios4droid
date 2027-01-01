@@ -1,0 +1,286 @@
+package com.techguru.ios4droid;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.graphics.*;
+import android.net.*;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.system.Os;
+import android.view.*;
+import android.widget.*;
+import java.io.*;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+
+public final class MainActivity extends Activity implements PhoneView.Keys {
+    private static final int PICK = 1;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private File device, state, run;
+    private FrameLayout root;
+    private TextView status;
+    private Button main, reset, remove;
+    private ProgressBar bar;
+    private PhoneView phone;
+    private Process qemu;
+    private Rfb rfb;
+    private Qmp qmp;
+    private Sound sound;
+    private boolean busy, stopping;
+
+    @Override protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        device = new File(getFilesDir(), "device");
+        state = new File(getFilesDir(), "state");
+        run = new File(getCacheDir(), "run");
+        root = new FrameLayout(this);
+        root.setBackgroundColor(0xFF15110E);
+        root.setOnApplyWindowInsetsListener((v, i) -> {
+            if (Build.VERSION.SDK_INT >= 30) {
+                Insets x = i.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                v.setPadding(x.left, x.top, x.right, x.bottom);
+            } else v.setPadding(i.getSystemWindowInsetLeft(), i.getSystemWindowInsetTop(), i.getSystemWindowInsetRight(), i.getSystemWindowInsetBottom());
+            return i;
+        });
+        setContentView(root);
+        delete(new File(getCacheDir(), "work"));
+        setup(null);
+    }
+
+    static void delete(File f) {
+        File[] l = f.listFiles();
+        if (l != null && !Files.isSymbolicLink(f.toPath())) for (File x : l) delete(x);
+        f.delete();
+    }
+    private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+    private boolean ready() { return new File(device, "ready").exists(); }
+    private Button button(int text, View.OnClickListener l) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setOnClickListener(l);
+        return b;
+    }
+    private void ask(int text, int yes, Runnable r) {
+        new AlertDialog.Builder(this).setMessage(text).setPositiveButton(yes, (d, w) -> r.run()).setNegativeButton(R.string.cancel, null).show();
+    }
+
+    // ---- setup
+
+    private void setup(String message) {
+        phone = null;
+        root.removeAllViews();
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setGravity(Gravity.CENTER);
+        c.setPadding(dp(28), dp(28), dp(28), dp(28));
+        TextView t = new TextView(this);
+        t.setText(R.string.app_name);
+        t.setTextSize(32);
+        t.setTextColor(0xFFE8B48C);
+        t.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+        c.addView(t);
+        status = new TextView(this);
+        status.setTextColor(0xFFD8CFC7);
+        status.setTextSize(15);
+        status.setPadding(0, dp(18), 0, dp(18));
+        status.setText(message != null ? message : getString(ready() ? R.string.ready : R.string.intro));
+        c.addView(status, new LinearLayout.LayoutParams(-1, -2));
+        bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setVisibility(View.GONE);
+        c.addView(bar, new LinearLayout.LayoutParams(-1, -2));
+        main = button(ready() ? R.string.start : R.string.choose, v -> { if (ready()) start(); else choose(); });
+        c.addView(main, new LinearLayout.LayoutParams(-1, dp(56)));
+        if (ready()) {
+            reset = button(R.string.reset, v -> ask(R.string.reset_ask, R.string.reset, () -> { delete(state); setup(null); }));
+            remove = button(R.string.remove, v -> ask(R.string.remove_ask, R.string.remove, () -> { delete(state); delete(device); setup(null); }));
+            c.addView(reset, new LinearLayout.LayoutParams(-1, dp(56)));
+            c.addView(remove, new LinearLayout.LayoutParams(-1, dp(56)));
+        }
+        ScrollView s = new ScrollView(this);
+        s.setFillViewport(true);
+        s.addView(c);
+        root.addView(s);
+    }
+
+    private void choose() {
+        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), PICK);
+    }
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        if (request == PICK && result == RESULT_OK && data != null && data.getData() != null && !busy) prepare(data.getData());
+    }
+
+    private void prepare(Uri ipsw) {
+        if (getFilesDir().getUsableSpace() < 4000L << 20) { status.setText(R.string.space); return; }
+        busy = true;
+        main.setEnabled(false);
+        bar.setVisibility(View.VISIBLE);
+        bar.setIndeterminate(true);
+        status.setText(R.string.copying);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        new Thread(() -> {
+            File work = new File(getCacheDir(), "work");
+            String error = null;
+            try {
+                delete(device);
+                work.mkdirs();
+                File copy = new File(work, "fw.ipsw");
+                try (InputStream in = getContentResolver().openInputStream(ipsw)) {
+                    if (in == null) throw new IOException("cannot open it");
+                    Files.copy(in, copy.toPath());
+                }
+                try (InputStream recipe = getAssets().open("recipe.bin")) {
+                    Builder.build(copy, recipe, device, work, n -> ui.post(() -> {
+                        bar.setIndeterminate(false);
+                        bar.setProgress(n);
+                        status.setText(getString(R.string.preparing, n));
+                    }));
+                }
+                delete(state);
+            } catch (Builder.BadIpsw | java.util.zip.ZipException e) {
+                error = getString(R.string.bad, String.valueOf(e.getMessage()));
+            } catch (IOException | RuntimeException | OutOfMemoryError e) {
+                error = getString(R.string.failed, String.valueOf(e.getMessage()));
+            }
+            delete(work);
+            if (error != null) delete(device);
+            String m = error;
+            ui.post(() -> { busy = false; getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); if (!isDestroyed()) setup(m); });
+        }, "prepare").start();
+    }
+
+    // ---- running
+
+    /** Android has no resolv.conf; the emulator's network reads this one. */
+    private void dns(File f) throws IOException {
+        StringBuilder s = new StringBuilder();
+        ConnectivityManager c = getSystemService(ConnectivityManager.class);
+        LinkProperties l = c.getLinkProperties(c.getActiveNetwork());
+        if (l != null) for (InetAddress a : l.getDnsServers()) if (a instanceof Inet4Address) s.append("nameserver ").append(a.getHostAddress()).append('\n');
+        if (s.length() == 0) s.append("nameserver 1.1.1.1\n");
+        Files.write(f.toPath(), s.toString().getBytes(StandardCharsets.US_ASCII));
+    }
+
+    private void start() {
+        if (qemu != null) return;
+        stopping = false;
+        delete(run);
+        run.mkdirs();
+        String vnc = run + "/v", ctl = run + "/q", d = device.getPath();
+        try {
+            File ov = new File(state, "ov"), nor = new File(state, "nor.bin"), maps = new File(run, "keymaps"), pipe = new File(run, "snd");
+            ov.mkdirs();
+            if (!nor.exists()) Files.copy(new File(device, "nor.bin").toPath(), nor.toPath());
+            maps.mkdirs();
+            try (InputStream in = getAssets().open("keymaps/en-us")) { Files.copy(in, new File(maps, "en-us").toPath()); }
+            dns(new File(run, "resolv.conf"));
+            String audio = "driver=none";
+            try { Os.mkfifo(pipe.getPath(), 0600); audio = "driver=wav,path=" + pipe; } catch (android.system.ErrnoException e) { /* silent */ }
+            ProcessBuilder pb = new ProcessBuilder(getApplicationInfo().nativeLibraryDir + "/libqemu_ios4.so", "-L", run.getPath(),
+                "-accel", "tcg,tb-size=256",
+                "-M", "iPhone-4,kboot=" + d + "/kboot.bin,nor-rw=" + nor + ",nand=" + d + "/nand,nand-overlay=" + ov + ",die-id=0xf2463b86:0x5ae52661,baseband=on",
+                "-global", "ios-baseband.imei=000000001384098", "-netdev", "user,id=wifi0,lan=off",
+                "-display", "none", "-audio", audio, "-monitor", "none", "-qmp", "unix:" + ctl + ",server=on,wait=off", "-vnc", "unix:" + vnc,
+                "-serial", "file:" + run + "/serial.log", "-no-reboot");
+            pb.environment().put("QEMU_RESOLV_CONF", run + "/resolv.conf");
+            pb.environment().put("TMPDIR", run.getPath());
+            pb.environment().put("HOME", run.getPath());
+            pb.directory(run);
+            pb.redirectErrorStream(true).redirectOutput(new File(run, "qemu.log"));
+            if (!audio.equals("driver=none")) (sound = new Sound(pipe)).start();
+            qemu = pb.start();
+        } catch (IOException e) {
+            setup(getString(R.string.ended, e.getMessage()));
+            return;
+        }
+        Process p = qemu;
+        Rfb r = rfb = new Rfb();
+        qmp = new Qmp(ctl, p);
+        root.removeAllViews();
+        PhoneView v = phone = new PhoneView(this, this);
+        root.addView(v, new FrameLayout.LayoutParams(-1, -1));
+        v.note(getString(R.string.booting));
+        ui.postDelayed(() -> v.note(null), 25000);
+        new Thread(() -> r.run(vnc, p, new Rfb.Listener() {
+            public void frame(Bitmap b) { v.show(b); }
+            public void closed() { ui.post(() -> ended(p)); }
+        }), "screen").start();
+    }
+
+    @Override public void key(int k, boolean down) {
+        Qmp q = qmp;
+        if (q == null) return;
+        if (k == PhoneView.HOME) q.set("button-home", down);
+        else if (k == PhoneView.POWER) q.set("button-hold", down);
+        else q.volume(k == PhoneView.UP, down);
+    }
+    @Override public void mute(boolean silent) { if (qmp != null) qmp.set("ring-switch", silent); }
+    @Override public void finger(String type, int slot, float x, float y) { if (qmp != null) qmp.finger(type, slot, x, y); }
+
+    /** The phone's own volume keys turn iOS's volume. */
+    @Override public boolean dispatchKeyEvent(KeyEvent e) {
+        int k = e.getKeyCode();
+        if (qemu != null && (k == KeyEvent.KEYCODE_VOLUME_UP || k == KeyEvent.KEYCODE_VOLUME_DOWN)) {
+            if (e.getRepeatCount() == 0) key(k == KeyEvent.KEYCODE_VOLUME_UP ? PhoneView.UP : PhoneView.DOWN, e.getAction() == KeyEvent.ACTION_DOWN);
+            return true;
+        }
+        return super.dispatchKeyEvent(e);
+    }
+
+    private static String tail(File f, int max) {
+        try (RandomAccessFile r = new RandomAccessFile(f, "r")) {
+            byte[] b = new byte[(int) Math.min(max, r.length())];
+            r.seek(r.length() - b.length);
+            r.readFully(b);
+            return new String(b, StandardCharsets.ISO_8859_1).replace("\r", "").trim();
+        } catch (IOException e) { return ""; }
+    }
+
+    private void stop() {
+        Process p = qemu;
+        if (p == null) return;
+        stopping = true;
+        qmp.run("quit");                                   // saves the storage first
+        ui.postDelayed(p::destroyForcibly, 4000);
+    }
+    private void ended(Process p) {
+        if (qemu != p) return;
+        stopping |= tail(new File(run, "serial.log"), 400).contains("pmu ");   // iOS itself powered off or restarted
+        ui.postDelayed(p::destroyForcibly, 1500);
+        qemu = null;
+        if (qmp != null) qmp.close();
+        if (sound != null) sound.done = true;
+        qmp = null; rfb = null; sound = null;
+        if (!isDestroyed()) setup(stopping ? null : getString(R.string.ended, tail(new File(run, "qemu.log"), 900)));
+    }
+
+    @Override public void onBackPressed() {
+        if (qemu == null) { super.onBackPressed(); return; }
+        new AlertDialog.Builder(this).setItems(new String[] { getString(R.string.back), getString(R.string.log), getString(R.string.stop) }, (d, w) -> {
+            if (w == 1) {
+                TextView t = new TextView(this);
+                t.setTypeface(Typeface.MONOSPACE);
+                t.setTextSize(9);
+                t.setTextIsSelectable(true);
+                t.setPadding(dp(12), dp(12), dp(12), dp(12));
+                t.setText(tail(new File(run, "qemu.log"), 1500) + "\n\n" + tail(new File(run, "serial.log"), 8000));
+                ScrollView s = new ScrollView(this);
+                s.addView(t);
+                new AlertDialog.Builder(this).setView(s).setPositiveButton(R.string.back, null).show();
+            } else if (w == 2) stop();
+        }).show();
+    }
+    // Out of sight the device pauses (which also writes its storage out); back, it goes on.
+    @Override protected void onStop() { super.onStop(); if (qmp != null) qmp.run("stop"); }
+    @Override protected void onStart() { super.onStart(); if (qmp != null) qmp.run("cont"); }
+    @Override protected void onDestroy() {
+        Process p = qemu;
+        if (p != null) { qmp.run("quit"); new Thread(() -> { try { Thread.sleep(1500); } catch (InterruptedException e) { /* now */ } p.destroyForcibly(); }).start(); }
+        super.onDestroy();
+    }
+}

@@ -1,0 +1,4 @@
+export PATH=/home/claude/android/xb:$PATH; cd /home/claude/src/qemu-ios/build-android; P=/home/claude/android/prefix
+export PKG_CONFIG_LIBDIR=$P/lib/pkgconfig
+../configure --cross-prefix=aarch64-linux-android- --cpu=aarch64 --target-list=arm-softmmu --without-default-features --enable-system --disable-user --enable-tcg --enable-pixman --enable-vnc --enable-slirp --enable-nettle --enable-fdt=system --disable-download --disable-werror --disable-tools --disable-docs --disable-guest-agent --enable-pie --extra-cflags="-O2 -I$P/include -I/home/claude/android/compat -include android-compat.h" --extra-ldflags="-L$P/lib -lcrypto -llog -Wl,-z,max-page-size=16384" > conf.log 2>&1; tail -6 conf.log
+[ -f build.ninja ] && ninja -k 60 qemu-system-arm > ninja.log 2>&1; echo rc $?; grep -E 'error|undefined' ninja.log | sort | uniq -c | sort -rn | head -40

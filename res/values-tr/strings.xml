@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="intro">Herkese açık ilk iOS 4 olan iOS 4.0\'ı (8A293) kendi yazılım dosyandan çalıştırır.\n\niPhone3,1_4.0_8A293_Restore.ipsw dosyasını seç. Uygulamada Apple dosyası yoktur.\n\nKurulum için yaklaşık 4 GB boş alan gerekir, sonrasında yaklaşık 1,5 GB kalır.</string>
+    <string name="ready">iOS 4.0 hazır. Yaptığın değişiklikler saklanır.\n\nÇalışırken günlük veya durdurma için Geri\'ye bas. Düzgün kapatmak için sağ kenardaki güç tuşunu basılı tut.</string>
+    <string name="choose">IPSW dosyasını seç</string>
+    <string name="start">Aç</string>
+    <string name="reset">Fabrika ayarlarına dön</string>
+    <string name="reset_ask">iOS\'ta yaptığın her şey silinip baştan başlansın mı?</string>
+    <string name="remove">Cihazı kaldır</string>
+    <string name="remove_ask">iOS 4.0 bu uygulamadan silinsin mi? IPSW dosyası yeniden gerekecek.</string>
+    <string name="cancel">Vazgeç</string>
+    <string name="copying">Dosya kopyalanıyor…</string>
+    <string name="preparing">iOS 4.0 hazırlanıyor… %%%1$d</string>
+    <string name="space">Yer yetersiz: yaklaşık 4 GB boşaltıp yeniden dene.</string>
+    <string name="bad">Beklenen dosya bu değil (iPhone 4, iOS 4.0, 8A293) ya da bozuk: %1$s</string>
+    <string name="failed">Kurulum başarısız: %1$s</string>
+    <string name="ended">Emülatör durdu: %1$s</string>
+    <string name="booting">Açılıyor, bir iki dakika sürebilir</string>
+    <string name="back">Geri dön</string>
+    <string name="log">Günlük</string>
+    <string name="stop">Emülatörü durdur</string>
+</resources>

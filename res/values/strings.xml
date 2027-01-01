@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">iOS4Droid</string>
+    <string name="intro">Runs iOS 4.0 (8A293), the first public iOS 4, from your own firmware file.\n\nChoose iPhone3,1_4.0_8A293_Restore.ipsw. The app contains no Apple files.\n\nSetup needs about 4 GB free, then keeps about 1.5 GB.</string>
+    <string name="ready">iOS 4.0 is ready. What you change is kept.\n\nPress Back while it runs for the log or to stop. Hold the power key on the right edge to switch off properly.</string>
+    <string name="choose">Choose the IPSW</string>
+    <string name="start">Switch on</string>
+    <string name="reset">Factory reset</string>
+    <string name="reset_ask">Erase everything you changed in iOS and start fresh?</string>
+    <string name="remove">Remove the device</string>
+    <string name="remove_ask">Delete iOS 4.0 from this app? You will need the IPSW again.</string>
+    <string name="cancel">Cancel</string>
+    <string name="copying">Copying the file…</string>
+    <string name="preparing">Preparing iOS 4.0… %1$d%%</string>
+    <string name="space">Not enough space: free about 4 GB and try again.</string>
+    <string name="bad">This is not the expected file (iPhone 4, iOS 4.0, 8A293), or it is damaged: %1$s</string>
+    <string name="failed">Setup failed: %1$s</string>
+    <string name="ended">The emulator stopped: %1$s</string>
+    <string name="booting">Starting, this can take a minute or two</string>
+    <string name="back">Go back</string>
+    <string name="log">Log</string>
+    <string name="stop">Stop the emulator</string>
+</resources>
