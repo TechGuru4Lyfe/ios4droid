@@ -20,4 +20,7 @@
     <string name="back">Go back</string>
     <string name="log">Log</string>
     <string name="stop">Stop the emulator</string>
+    <string name="report">Error report</string>
+    <string name="safe">Start in safe mode (no sound or network)</string>
+    <string name="copy">Copy</string>
 </resources>

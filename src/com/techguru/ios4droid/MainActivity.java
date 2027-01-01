@@ -31,7 +31,9 @@ public final class MainActivity extends Activity implements PhoneView.Keys {
     private Rfb rfb;
     private Qmp qmp;
     private Sound sound;
-    private boolean busy, stopping;
+    private boolean busy, stopping, safe;
+    private long started;
+    private String report;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -94,8 +96,12 @@ public final class MainActivity extends Activity implements PhoneView.Keys {
         bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         bar.setVisibility(View.GONE);
         c.addView(bar, new LinearLayout.LayoutParams(-1, -2));
-        main = button(ready() ? R.string.start : R.string.choose, v -> { if (ready()) start(); else choose(); });
+        main = button(ready() ? R.string.start : R.string.choose, v -> { safe = false; if (ready()) start(); else choose(); });
         c.addView(main, new LinearLayout.LayoutParams(-1, dp(56)));
+        if (report != null) {
+            c.addView(button(R.string.report, v -> report()), new LinearLayout.LayoutParams(-1, dp(56)));
+            c.addView(button(R.string.safe, v -> { safe = true; start(); }), new LinearLayout.LayoutParams(-1, dp(56)));
+        }
         if (ready()) {
             reset = button(R.string.reset, v -> ask(R.string.reset_ask, R.string.reset, () -> { delete(state); setup(null); }));
             remove = button(R.string.remove, v -> ask(R.string.remove_ask, R.string.remove, () -> { delete(state); delete(device); setup(null); }));
@@ -169,6 +175,8 @@ public final class MainActivity extends Activity implements PhoneView.Keys {
     private void start() {
         if (qemu != null) return;
         stopping = false;
+        report = null;
+        started = System.currentTimeMillis();
         delete(run);
         run.mkdirs();
         String vnc = run + "/v", ctl = run + "/q", d = device.getPath();
@@ -180,13 +188,16 @@ public final class MainActivity extends Activity implements PhoneView.Keys {
             try (InputStream in = getAssets().open("keymaps/en-us")) { Files.copy(in, new File(maps, "en-us").toPath()); }
             dns(new File(run, "resolv.conf"));
             String audio = "driver=none";
-            try { Os.mkfifo(pipe.getPath(), 0600); audio = "driver=wav,path=" + pipe; } catch (android.system.ErrnoException e) { /* silent */ }
-            ProcessBuilder pb = new ProcessBuilder(getApplicationInfo().nativeLibraryDir + "/libqemu_ios4.so", "-L", run.getPath(),
-                "-accel", "tcg,tb-size=256",
-                "-M", "iPhone-4,kboot=" + d + "/kboot.bin,nor-rw=" + nor + ",nand=" + d + "/nand,nand-overlay=" + ov + ",die-id=0xf2463b86:0x5ae52661,baseband=on",
-                "-global", "ios-baseband.imei=000000001384098", "-netdev", "user,id=wifi0,lan=off",
+            if (!safe) try { Os.mkfifo(pipe.getPath(), 0600); audio = "driver=wav,path=" + pipe; } catch (android.system.ErrnoException e) { /* silent */ }
+            java.util.List<String> args = new java.util.ArrayList<>();
+            java.util.Collections.addAll(args, getApplicationInfo().nativeLibraryDir + "/libqemu_ios4.so", "-L", run.getPath(),
+                "-accel", safe ? "tcg,thread=single,tb-size=256" : "tcg,tb-size=256",
+                "-M", "iPhone-4,kboot=" + d + "/kboot.bin,nor-rw=" + nor + ",nand=" + d + "/nand,nand-overlay=" + ov + ",die-id=0xf2463b86:0x5ae52661" + (safe ? ",wifi=off" : ",baseband=on"));
+            if (!safe) java.util.Collections.addAll(args, "-global", "ios-baseband.imei=000000001384098", "-netdev", "user,id=wifi0,lan=off");
+            java.util.Collections.addAll(args,
                 "-display", "none", "-audio", audio, "-monitor", "none", "-qmp", "unix:" + ctl + ",server=on,wait=off", "-vnc", "unix:" + vnc,
                 "-serial", "file:" + run + "/serial.log", "-no-reboot");
+            ProcessBuilder pb = new ProcessBuilder(args);
             pb.environment().put("QEMU_RESOLV_CONF", run + "/resolv.conf");
             pb.environment().put("TMPDIR", run.getPath());
             pb.environment().put("HOME", run.getPath());
@@ -248,15 +259,51 @@ public final class MainActivity extends Activity implements PhoneView.Keys {
         qmp.run("quit");                                   // saves the storage first
         ui.postDelayed(p::destroyForcibly, 4000);
     }
+    /** What the system wrote about this app's own processes: a crash's signal and stack are in it. */
+    private static String crash() {
+        try {
+            Process l = new ProcessBuilder("/system/bin/logcat", "-d", "-v", "time", "-b", "main,crash,system", "-t", "1500").redirectErrorStream(true).start();
+            StringBuilder o = new StringBuilder();
+            try (BufferedReader r = new BufferedReader(new InputStreamReader(l.getInputStream(), StandardCharsets.UTF_8))) {
+                for (String x; (x = r.readLine()) != null; )
+                    if (x.contains("DEBUG") || x.contains("libc") || x.contains("crash_dump") || x.contains("scudo") || x.contains("fdsan") || x.contains("avc:") || x.contains("qemu")) o.append(x).append('\n');
+            }
+            return o.length() > 14000 ? o.substring(o.length() - 14000) : o.toString();
+        } catch (IOException e) { return "logcat: " + e.getMessage(); }
+    }
     private void ended(Process p) {
         if (qemu != p) return;
-        stopping |= tail(new File(run, "serial.log"), 400).contains("pmu ");   // iOS itself powered off or restarted
-        ui.postDelayed(p::destroyForcibly, 1500);
+        long ran = (System.currentTimeMillis() - started) / 1000;
+        boolean mine = stopping, calm = safe;
         qemu = null;
         if (qmp != null) qmp.close();
         if (sound != null) sound.done = true;
         qmp = null; rfb = null; sound = null;
-        if (!isDestroyed()) setup(stopping ? null : getString(R.string.ended, tail(new File(run, "qemu.log"), 900)));
+        new Thread(() -> {
+            String how;
+            try {
+                if (p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) { int x = p.exitValue(); how = x > 128 ? "signal " + (x - 128) : "exit " + x; }
+                else { how = "still running, screen connection lost"; p.destroyForcibly(); }
+                Thread.sleep(1500);                            // the crash report takes a moment
+            } catch (InterruptedException e) { how = "?"; }
+            String q = tail(new File(run, "qemu.log"), 3000), iOS = tail(new File(run, "serial.log"), 3500);
+            boolean fine = mine || q.contains("NAND synced");     // stopped here, or iOS powered itself off
+            String h = how, t = fine ? null : "iOS4Droid 0.1.1" + (calm ? " (safe)" : "") + "\n" + Build.MODEL + ", Android " + Build.VERSION.RELEASE + ", " + Build.DISPLAY
+                + "\n" + how + " after " + ran + " s\n\n== emulator\n" + q + "\n\n== system\n" + crash() + "\n\n== iOS\n" + iOS;
+            ui.post(() -> { if (isDestroyed()) return; report = t; setup(fine ? null : getString(R.string.ended, h + ", " + ran + " s")); });
+        }, "ended").start();
+    }
+    private void report() {
+        TextView t = new TextView(this);
+        t.setTypeface(Typeface.MONOSPACE);
+        t.setTextSize(9);
+        t.setTextIsSelectable(true);
+        t.setPadding(dp(12), dp(12), dp(12), dp(12));
+        t.setText(report);
+        ScrollView s = new ScrollView(this);
+        s.addView(t);
+        new AlertDialog.Builder(this).setView(s).setNegativeButton(R.string.back, null).setPositiveButton(R.string.copy, (d, w) ->
+            getSystemService(android.content.ClipboardManager.class).setPrimaryClip(android.content.ClipData.newPlainText("iOS4Droid", report))).show();
     }
 
     @Override public void onBackPressed() {

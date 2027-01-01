@@ -19,4 +19,7 @@
     <string name="back">Geri dön</string>
     <string name="log">Günlük</string>
     <string name="stop">Emülatörü durdur</string>
+    <string name="report">Hata raporu</string>
+    <string name="safe">Güvenli modda aç (ses ve ağ yok)</string>
+    <string name="copy">Kopyala</string>
 </resources>

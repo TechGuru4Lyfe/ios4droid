@@ -7,7 +7,9 @@ frame whose keys work: Home, power, volume and the ring switch.
 (SHA-1 `171c2a3995fa149f2a369ccd87f82c5c30da3f88`) and prepares the device on the phone. Please don't add firmware to issues
 or to this repository.
 
-> 0.1.0 has not been tested on a physical phone yet. iOS itself was checked with the same emulator on a PC.
+> **0.1.1 does not work on a phone yet.** On the first phone tried (a Pixel), setup finishes but the emulator stops early
+> in the boot. 0.1.1 adds an error report and a safe mode to find out why. iOS itself was checked with the same emulator
+> on a PC.
 
 ## Works (on the PC build)
 Home screen, touch with up to five fingers, Settings, Phone, iPod, Safari (plain HTTP), Notes, Maps without tiles, volume,
