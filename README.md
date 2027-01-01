@@ -7,9 +7,9 @@ frame whose keys work: Home, power, volume and the ring switch.
 (SHA-1 `171c2a3995fa149f2a369ccd87f82c5c30da3f88`) and prepares the device on the phone. Please don't add firmware to issues
 or to this repository.
 
-> **0.1.1 does not work on a phone yet.** On the first phone tried (a Pixel), setup finishes but the emulator stops early
-> in the boot. 0.1.1 adds an error report and a safe mode to find out why. iOS itself was checked with the same emulator
-> on a PC.
+> 0.1.2 fixes the crash (signal 4, SIGILL) that stopped 0.1.0 and 0.1.1 early in the boot on newer Arm cores. The fix was
+> checked on emulated Armv9 cores and **is not confirmed on a physical phone yet**. iOS itself was checked with the same
+> emulator on a PC.
 
 ## Works (on the PC build)
 Home screen, touch with up to five fingers, Settings, Phone, iPod, Safari (plain HTTP), Notes, Maps without tiles, volume,
@@ -32,7 +32,7 @@ equals the device that FirmwareKit prepares, byte for byte.
 1. Check out [qemu-ios](https://github.com/samhenrigold/qemu-ios) at `3225de2b8ca2af2872eea0c1565f5e4eeb19ca43`, apply
    `engine/qemu-ios-ios4.patch`; put libslirp 4.9.5 in `subprojects/slirp` with the three patches from
    `subprojects/packagefiles` and `engine/libslirp-android-dns.patch`.
-2. Cross-build the libraries with NDK r28c (`engine/deps.sh`, `deps2.sh`, `cross.txt`; `compat.c` as `librt.a`), then
+2. Cross-build the libraries with NDK r28c (`engine/deps.sh`, `deps2.sh`, `cross.txt`; `compat.c` and `jmp.S` as `librt.a`), then
    QEMU with `engine/bq.sh`. Paths are the original build machine's.
 3. Strip `qemu-system-arm` into `lib/arm64-v8a/libqemu_ios4.so`.
 4. `ANDROID_HOME=... ./build.sh` (makes its own `key.jks` the first time; keep it out of git).

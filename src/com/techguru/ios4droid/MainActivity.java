@@ -288,7 +288,7 @@ public final class MainActivity extends Activity implements PhoneView.Keys {
             } catch (InterruptedException e) { how = "?"; }
             String q = tail(new File(run, "qemu.log"), 3000), iOS = tail(new File(run, "serial.log"), 3500);
             boolean fine = mine || q.contains("NAND synced");     // stopped here, or iOS powered itself off
-            String h = how, t = fine ? null : "iOS4Droid 0.1.1" + (calm ? " (safe)" : "") + "\n" + Build.MODEL + ", Android " + Build.VERSION.RELEASE + ", " + Build.DISPLAY
+            String h = how, t = fine ? null : "iOS4Droid 0.1.2" + (calm ? " (safe)" : "") + "\n" + Build.MODEL + ", Android " + Build.VERSION.RELEASE + ", " + Build.DISPLAY
                 + "\n" + how + " after " + ran + " s\n\n== emulator\n" + q + "\n\n== system\n" + crash() + "\n\n== iOS\n" + iOS;
             ui.post(() -> { if (isDestroyed()) return; report = t; setup(fine ? null : getString(R.string.ended, h + ", " + ran + " s")); });
         }, "ended").start();
