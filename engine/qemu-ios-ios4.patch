@@ -29,6 +29,127 @@ index 4326a6f..80e5a40 100644
  /*
   * iPhone 3GS (N88): an N1 sensor too, family 0x54. Its mtprops entry is "N1F54,1", firmware 0x0066 (3.1.3
   * iPhone.mtprops, the file the kernel downloads on 3.1.3 and 4.x alike). Surface as the N81 profile; frame_*
+diff --git a/hw/arm/s5l8930_display.c b/hw/arm/s5l8930_display.c
+index a8b9547..8b61efb 100644
+--- a/hw/arm/s5l8930_display.c
++++ b/hw/arm/s5l8930_display.c
+@@ -83,6 +83,8 @@ typedef struct {
+     uint32_t pkt_off;
+     uint32_t swap_id;
+     bool swap_pending;       /* a swap arrived since the last VBL */
++    void (*on_swap)(void *); /* pipe0: a swap is arriving */
++    void *on_swap_opaque;
+     uint32_t panel;          /* pipe0: w << 16 | h of a panel= override (issue #21), 0 = none */
+     uint32_t native;         /* pipe0: w << 16 | h of the board's panel, the geometry iBoot programs */
+     bool h5p;               /* configured register generation, not guest runtime state */
+@@ -167,6 +169,8 @@ struct S5L8930DisplayState {
+     DisplaySurface *shown_surface;
+     int shown;               /* 0 nothing known, 1 the latched front at shown_gen, 2 dark */
+     unsigned quiet_vbls;     /* VBLs since the last swap */
++    bool swap_latched;       /* software CA: front taken as the swap arrived */
++    uint64_t quiet_sum;      /* software CA: the buffer as the last quiet look found it */
+ };
+ 
+ /* ---- DisplayPipe ------------------------------------------------------- */
+@@ -249,6 +253,9 @@ static void pipe_fifo_write(DisplayPipe *p, uint32_t val)
+     if ((val & 0x80000000) && p->pkt_left == 0) {
+         p->swap_id = val & 0xffff;
+         p->swap_pending = true;
++        if (p->on_swap) {
++            p->on_swap(p->on_swap_opaque);
++        }
+         return;
+     }
+     pipe_fifo_write_word(p, val);
+@@ -297,6 +304,9 @@ static const MemoryRegionOps pipe_ops = {
+ };
+ 
+ static void front_latch(S5L8930DisplayState *s);
++static void panel_size(S5L8930DisplayState *s, unsigned *w, unsigned *h);
++static bool layers(S5L8930DisplayState *s, unsigned w, unsigned h, UILayer u[2], bool on[2], uint32_t key[4]);
++static size_t layers_fetch(S5L8930DisplayState *s, const UILayer u[2], const bool on[2]);
+ static void clcd_update_irq(S5L8930DisplayState *s);
+ 
+ /*
+@@ -350,6 +360,55 @@ static void clcd_frame_end(S5L8930DisplayState *s)
+     clcd_update_irq(s);
+ }
+ 
++/*
++ * Software CoreAnimation (UI0 alone) paints every frame into the one buffer being scanned out, swaps when the frame is
++ * whole and starts on the next at once. By the VBL the buffer is often half the next frame: icons missing, black
++ * bands. So its frames are taken as the swap arrives, while the guest's CPU waits on this very write.
++ */
++static bool software_ca(S5L8930DisplayState *s)
++{
++    return !s->h5p && (s->pipe[0].regs[DP_LAYERS / 4] & 0x700) == 0x100;
++}
++
++static void swap_arrives(void *opaque)
++{
++    S5L8930DisplayState *s = opaque;
++
++    if (software_ca(s)) {
++        front_latch(s);
++        s->swap_latched = true;
++    }
++}
++
++/* Whether a quiet panel's buffer holds still: the same bytes at two looks QUIET_LOOK_VBLS apart. */
++#define QUIET_LOOK_VBLS 8
++static bool quiet_settled(S5L8930DisplayState *s)
++{
++    UILayer u[2];
++    bool on[2];
++    unsigned w, h;
++    uint64_t sum = 0xcbf29ce484222325ull;
++    size_t len;
++
++    if (s->quiet_vbls % QUIET_LOOK_VBLS) {
++        return false;
++    }
++    panel_size(s, &w, &h);
++    if (!layers(s, w, h, u, on, NULL)) {
++        return true;
++    }
++    len = layers_fetch(s, u, on);
++    for (size_t i = 0; i + 8 <= len; i += 8) {
++        sum = (sum ^ ldq_he_p(s->src_next + i)) * 0x9e3779b97f4a7c15ull;
++        sum ^= sum >> 29;
++    }
++    if (sum != s->quiet_sum) {
++        s->quiet_sum = sum;
++        return false;
++    }
++    return true;
++}
++
+ /* One frame: the queued swaps complete and the VBLs fire. */
+ static void vbl_tick(void *opaque)
+ {
+@@ -360,8 +419,11 @@ static void vbl_tick(void *opaque)
+     if (s->pipe[0].swap_pending) {
+         s->pipe[0].swap_pending = false;
+         s->quiet_vbls = 0;
+-        front_latch(s);
+-    } else if (++s->quiet_vbls >= QUIET_RELATCH_VBLS) {
++        if (!s->swap_latched || !software_ca(s)) {
++            front_latch(s);
++        }
++        s->swap_latched = false;
++    } else if (++s->quiet_vbls >= QUIET_RELATCH_VBLS && (!software_ca(s) || quiet_settled(s))) {
+         /*
+          * No swap for a quarter second, yet the buffer can still change:
+          * with Accessibility > Zoom on, CA stops swapping and the scaler
+@@ -1203,6 +1265,8 @@ static void s5l8930_display_realize(DeviceState *dev, Error **errp)
+     s->vbl = timer_new_ns(QEMU_CLOCK_VIRTUAL, vbl_tick, s);
+     s->con = graphic_console_init(dev, 0, &display_gfx_ops, s);
+     s->pipe[0].native = s->width << 16 | s->height;
++    s->pipe[0].on_swap = swap_arrives;
++    s->pipe[0].on_swap_opaque = s;
+     s->pipe[0].h5p = s->pipe[1].h5p = s->h5p;
+     if (s->pw || s->ph) {
+         if (s->pw < 64 || s->ph < 64 || s->pw > 2047 || s->ph > 2047) {
 diff --git a/hw/misc/ios_baseband.c b/hw/misc/ios_baseband.c
 index b8bc839..f28ef3a 100644
 --- a/hw/misc/ios_baseband.c

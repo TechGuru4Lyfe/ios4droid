@@ -7,9 +7,8 @@ frame whose keys work: Home, power, volume and the ring switch.
 (SHA-1 `171c2a3995fa149f2a369ccd87f82c5c30da3f88`) and prepares the device on the phone. Please don't add firmware to issues
 or to this repository.
 
-> 0.1.2 fixes the crash (signal 4, SIGILL) that stopped 0.1.0 and 0.1.1 early in the boot on newer Arm cores. The fix was
-> checked on emulated Armv9 cores and **is not confirmed on a physical phone yet**. iOS itself was checked with the same
-> emulator on a PC.
+> Boots, scrolls and takes touches on a Pixel phone since 0.1.2. 0.1.3 stops half-drawn frames (missing icons, black bands)
+> from showing during animations; that fix was checked on a PC and is not confirmed on a phone yet.
 
 ## Works (on the PC build)
 Home screen, touch with up to five fingers, Settings, Phone, iPod, Safari (plain HTTP), Notes, Maps without tiles, volume,
