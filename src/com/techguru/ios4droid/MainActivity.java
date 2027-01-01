@@ -18,7 +18,7 @@ import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 
-public final class MainActivity extends Activity implements PhoneView.Keys {
+public final class MainActivity extends Activity implements PhoneView.Keys, Link.Asker {
     private static final int PICK = 1;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private File device, state, run;
@@ -31,6 +31,8 @@ public final class MainActivity extends Activity implements PhoneView.Keys {
     private Rfb rfb;
     private Qmp qmp;
     private Sound sound;
+    private Link link;
+    private boolean front;
     private boolean busy, stopping, safe;
     private long started;
     private String report;
@@ -188,30 +190,52 @@ public final class MainActivity extends Activity implements PhoneView.Keys {
             try (InputStream in = getAssets().open("keymaps/en-us")) { Files.copy(in, new File(maps, "en-us").toPath()); }
             dns(new File(run, "resolv.conf"));
             String audio = "driver=none";
+            boolean linked = false;
+            if (!safe) try { Link.prepare(run); Builder.locationServer(device); linked = true; } catch (android.system.ErrnoException | IOException e) { /* without the phone's hardware */ }
+            Intent battery = Link.battery(this);
+            String power = ",battery-level=" + Link.level(battery) + ",usb-brick=on,usb-charger=on,usb-cable=" + (Link.plugged(battery) ? "on" : "off");
             if (!safe) try { Os.mkfifo(pipe.getPath(), 0600); audio = "driver=wav,path=" + pipe; } catch (android.system.ErrnoException e) { /* silent */ }
             java.util.List<String> args = new java.util.ArrayList<>();
             java.util.Collections.addAll(args, getApplicationInfo().nativeLibraryDir + "/libqemu_ios4.so", "-L", run.getPath(),
                 "-accel", safe ? "tcg,thread=single,tb-size=256" : "tcg,tb-size=256",
-                "-M", "iPhone-4,kboot=" + d + "/kboot.bin,nor-rw=" + nor + ",nand=" + d + "/nand,nand-overlay=" + ov + ",die-id=0xf2463b86:0x5ae52661" + (safe ? ",wifi=off" : ",baseband=on"));
-            if (!safe) java.util.Collections.addAll(args, "-global", "ios-baseband.imei=000000001384098", "-netdev", "user,id=wifi0,lan=off");
+                "-M", "iPhone-4,kboot=" + d + "/kboot.bin,nor-rw=" + nor + ",nand=" + d + "/nand,nand-overlay=" + ov + ",die-id=0xf2463b86:0x5ae52661" + power + (safe ? ",wifi=off" : ",baseband=on" + (linked ? ",camera=on" : "")));
+            if (!safe) java.util.Collections.addAll(args, "-global", "ios-baseband.imei=000000001384098", "-global", "ios-baseband.nitz=on",
+                "-global", "ios-baseband.mcc-mnc=24608", "-global", "ios-baseband.imsi=246080000000001",     // a network in a country, or iOS calls its data roaming
+                "-netdev", "user,id=wifi0,lan=off" + (linked ? ",guestfwd=tcp:10.0.2.100:8080-unix-connect:" + run + "/loc" : ""),
+                "-netdev", "user,id=cell0,lan=off" + (linked ? ",guestfwd=tcp:10.0.2.100:8080-unix-connect:" + run + "/loc" : ""));
             java.util.Collections.addAll(args,
                 "-display", "none", "-audio", audio, "-monitor", "none", "-qmp", "unix:" + ctl + ",server=on,wait=off", "-vnc", "unix:" + vnc,
                 "-serial", "file:" + run + "/serial.log", "-no-reboot");
             ProcessBuilder pb = new ProcessBuilder(args);
             pb.environment().put("QEMU_RESOLV_CONF", run + "/resolv.conf");
+            if (linked) {
+                pb.environment().put("IOS_BRIDGE_EVENTS", run + "/ev");
+                pb.environment().put("IOS_BRIDGE_MIC", run + "/mic");
+                pb.environment().put("IOS_BRIDGE_CAMERA", run + "/cam");
+                pb.environment().put("IT_WIFI_SSID", Link.ssid(this));
+            }
             pb.environment().put("TMPDIR", run.getPath());
             pb.environment().put("HOME", run.getPath());
             pb.directory(run);
             pb.redirectErrorStream(true).redirectOutput(new File(run, "qemu.log"));
             if (!audio.equals("driver=none")) (sound = new Sound(pipe)).start();
             qemu = pb.start();
+            qmp = new Qmp(ctl, qemu);
+            if (linked) {
+                (link = new Link(this, run, qmp, this)).start();
+                Link l = link;
+                ui.postDelayed(() -> { if (link == l && front) l.active(true); }, 3000);
+                if (!Link.may(this, android.Manifest.permission.ACCESS_COARSE_LOCATION) && !getPreferences(0).getBoolean("asked", false)) {
+                    getPreferences(0).edit().putBoolean("asked", true).apply();
+                    requestPermissions(new String[] { android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION }, 1);
+                }
+            }
         } catch (IOException e) {
             setup(getString(R.string.ended, e.getMessage()));
             return;
         }
         Process p = qemu;
         Rfb r = rfb = new Rfb();
-        qmp = new Qmp(ctl, p);
         root.removeAllViews();
         PhoneView v = phone = new PhoneView(this, this);
         root.addView(v, new FrameLayout.LayoutParams(-1, -1));
@@ -276,6 +300,8 @@ public final class MainActivity extends Activity implements PhoneView.Keys {
         long ran = (System.currentTimeMillis() - started) / 1000;
         boolean mine = stopping, calm = safe;
         qemu = null;
+        if (link != null) link.close();
+        link = null;
         if (qmp != null) qmp.close();
         if (sound != null) sound.done = true;
         qmp = null; rfb = null; sound = null;
@@ -288,7 +314,7 @@ public final class MainActivity extends Activity implements PhoneView.Keys {
             } catch (InterruptedException e) { how = "?"; }
             String q = tail(new File(run, "qemu.log"), 3000), iOS = tail(new File(run, "serial.log"), 3500);
             boolean fine = mine || q.contains("NAND synced");     // stopped here, or iOS powered itself off
-            String h = how, t = fine ? null : "iOS4Droid 0.1.3" + (calm ? " (safe)" : "") + "\n" + Build.MODEL + ", Android " + Build.VERSION.RELEASE + ", " + Build.DISPLAY
+            String h = how, t = fine ? null : "iOS4Droid 0.2.0" + (calm ? " (safe)" : "") + "\n" + Build.MODEL + ", Android " + Build.VERSION.RELEASE + ", " + Build.DISPLAY
                 + "\n" + how + " after " + ran + " s\n\n== emulator\n" + q + "\n\n== system\n" + crash() + "\n\n== iOS\n" + iOS;
             ui.post(() -> { if (isDestroyed()) return; report = t; setup(fine ? null : getString(R.string.ended, h + ", " + ran + " s")); });
         }, "ended").start();
@@ -323,10 +349,20 @@ public final class MainActivity extends Activity implements PhoneView.Keys {
         }).show();
     }
     // Out of sight the device pauses (which also writes its storage out); back, it goes on.
-    @Override protected void onStop() { super.onStop(); if (qmp != null) qmp.run("stop"); }
-    @Override protected void onStart() { super.onStart(); if (qmp != null) qmp.run("cont"); }
+    @Override protected void onStop() { super.onStop(); front = false; if (link != null) link.active(false); if (qmp != null) qmp.run("stop"); }
+    @Override protected void onStart() { super.onStart(); front = true; if (qmp != null) qmp.run("cont"); if (link != null) link.active(true); }
+
+    // ---- the phone's hardware (Link)
+    private final java.util.Set<String> refused = new java.util.HashSet<>();
+    @Override public void ask(String permission) { if (!refused.contains(permission)) requestPermissions(new String[] { permission }, 2); }
+    @Override public void network() { if (qemu != null) try { dns(new File(run, "resolv.conf")); } catch (IOException e) { /* the old one stands */ } }
+    @Override public void onRequestPermissionsResult(int code, String[] asked, int[] given) {
+        for (int i = 0; i < asked.length; i++) if (i < given.length && given[i] != android.content.pm.PackageManager.PERMISSION_GRANTED) refused.add(asked[i]);
+        if (link != null) link.allowed();
+    }
     @Override protected void onDestroy() {
         Process p = qemu;
+        if (link != null) link.close();
         if (p != null) { qmp.run("quit"); new Thread(() -> { try { Thread.sleep(1500); } catch (InterruptedException e) { /* now */ } p.destroyForcibly(); }).start(); }
         super.onDestroy();
     }

@@ -1,3 +1,319 @@
+diff --git a/audio/wavaudio.c b/audio/wavaudio.c
+index d247dd3..0df0ec5 100644
+--- a/audio/wavaudio.c
++++ b/audio/wavaudio.c
+@@ -30,6 +30,9 @@
+ 
+ #include "audio_int.h"
+ 
++/* hw/misc/ios_bridge.c, where the machine has one. */
++void ios_bridge_event(const char *line) __attribute__((weak));
++
+ #define TYPE_AUDIO_WAV "audio-wav"
+ OBJECT_DECLARE_SIMPLE_TYPE(AudioWav, AUDIO_WAV)
+ 
+@@ -184,14 +187,74 @@ static void wav_enable_out(HWVoiceOut *hw, bool enable)
+     }
+ }
+ 
++/*
++ * The input is a FIFO the application writes the microphone to, named by IOS_BRIDGE_MIC: 44100 Hz, mono, 16 bits,
++ * little endian. What it hasn't written yet is silence.
++ */
++typedef struct WAVVoiceIn {
++    HWVoiceIn hw;
++    RateCtl rate;
++    int fd;
++} WAVVoiceIn;
++
++static int wav_init_in(HWVoiceIn *hw, struct audsettings *as)
++{
++    WAVVoiceIn *wav = (WAVVoiceIn *) hw;
++    const char *path = getenv("IOS_BRIDGE_MIC");
++    struct audsettings mic = { .freq = 44100, .nchannels = 1, .fmt = AUDIO_FORMAT_S16, .big_endian = false };
++
++    wav->fd = path ? open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC) : -1;
++    if (wav->fd < 0) {
++        return -1;
++    }
++    audio_pcm_init_info(&hw->info, &mic);
++    hw->samples = 1024;
++    audio_rate_start(&wav->rate);
++    return 0;
++}
++
++static void wav_fini_in(HWVoiceIn *hw)
++{
++    WAVVoiceIn *wav = (WAVVoiceIn *) hw;
++
++    close(wav->fd);
++}
++
++static size_t wav_read_in(HWVoiceIn *hw, void *buf, size_t len)
++{
++    WAVVoiceIn *wav = (WAVVoiceIn *) hw;
++    size_t bytes = audio_rate_get_bytes(&wav->rate, &hw->info, len);
++    ssize_t got = bytes ? read(wav->fd, buf, bytes) : 0;
++
++    got = MAX(got, 0) & ~1;
++    memset((uint8_t *)buf + got, 0, bytes - got);
++    return bytes;
++}
++
++static void wav_enable_in(HWVoiceIn *hw, bool enable)
++{
++    WAVVoiceIn *wav = (WAVVoiceIn *) hw;
++    char old[4096];
++
++    if (enable) {
++        while (read(wav->fd, old, sizeof(old)) > 0) {
++            /* what was said before this recording */
++        }
++        audio_rate_start(&wav->rate);
++    }
++    if (ios_bridge_event) {
++        ios_bridge_event(enable ? "mic 1" : "mic 0");
++    }
++}
++
+ static void audio_wav_class_init(ObjectClass *klass, const void *data)
+ {
+     AudioMixengBackendClass *k = AUDIO_MIXENG_BACKEND_CLASS(klass);
+ 
+     k->max_voices_out = 1;
+-    k->max_voices_in = 0;
++    k->max_voices_in = 1;
+     k->voice_size_out = sizeof(WAVVoiceOut);
+-    k->voice_size_in = 0;
++    k->voice_size_in = sizeof(WAVVoiceIn);
+ 
+     k->init_out = wav_init_out;
+     k->fini_out = wav_fini_out;
+@@ -199,6 +262,11 @@ static void audio_wav_class_init(ObjectClass *klass, const void *data)
+     k->buffer_get_free = audio_generic_buffer_get_free;
+     k->run_buffer_out = audio_generic_run_buffer_out;
+     k->enable_out = wav_enable_out;
++    k->init_in = wav_init_in;
++    k->fini_in = wav_fini_in;
++    k->read = wav_read_in;
++    k->run_buffer_in = audio_generic_run_buffer_in;
++    k->enable_in = wav_enable_in;
+ }
+ 
+ static const TypeInfo audio_types[] = {
+diff --git a/hw/arm/bcm_fullmac.c b/hw/arm/bcm_fullmac.c
+index 4d2e3ed..56a95fb 100644
+--- a/hw/arm/bcm_fullmac.c
++++ b/hw/arm/bcm_fullmac.c
+@@ -143,6 +143,10 @@ const uint8_t bcm_fullmac_default_bssid[6] = {0x02, 0x00, 0x5e,
+                                               0x10, 0x00, 0x01};
+ #define FAKE_SSID "qemu-ios"
+ 
++int bcm_fullmac_rssi = -45;
++bool bcm_fullmac_ap = true;
++static BCMFullmacState *the_card;
++
+ /* Describe the network the model claims to be on, open and on channel 6. */
+ static void fill_bss_info(BCMFullmacState *s, uint8_t *bi)
+ {
+@@ -162,7 +166,7 @@ static void fill_bss_info(BCMFullmacState *s, uint8_t *bi)
+     stl_le_p(bi + BSS_INFO_OFF_RATE_COUNT, sizeof(rates));
+     memcpy(bi + BSS_INFO_OFF_RATES, rates, sizeof(rates));
+     bi[BSS_INFO_OFF_CHANNEL] = 6;
+-    stw_le_p(bi + BSS_INFO_OFF_RSSI, (uint16_t)(int16_t)-45);
++    stw_le_p(bi + BSS_INFO_OFF_RSSI, (uint16_t)(int16_t)bcm_fullmac_rssi);
+     bi[BSS_INFO_OFF_PHY_NOISE] = (uint8_t)(int8_t)-92;
+ 
+     /*
+@@ -221,6 +225,12 @@ static void fill_iscan_results(BCMFullmacState *s, uint8_t *p)
+     uint32_t bss_total = bcm_bss_info_total();
+     s->iscan_reported = true;
+     stl_le_p(p + ISCAN_OFF_STATUS, WL_SCAN_RESULTS_SUCCESS);
++    if (!bcm_fullmac_ap) {
++        stl_le_p(p + ISCAN_OFF_BUFLEN, ISCAN_RESULTS_FIXED);
++        stl_le_p(p + ISCAN_OFF_VERSION, BSS_INFO_VERSION);
++        stl_le_p(p + ISCAN_OFF_COUNT, 0);
++        return;
++    }
+     stl_le_p(p + ISCAN_OFF_BUFLEN, ISCAN_RESULTS_FIXED + bss_total);
+     stl_le_p(p + ISCAN_OFF_VERSION, BSS_INFO_VERSION);
+     stl_le_p(p + ISCAN_OFF_COUNT, 1);
+@@ -245,7 +255,7 @@ static void sdio_scan_complete(void *opaque)
+         s->iscan_reported = true;
+         stl_le_p(result + 4, 1); /* escan result version, not BSS version */
+         stw_le_p(result + 8, s->escan_sync_id);
+-        if (!s->escan_status) {
++        if (!s->escan_status && bcm_fullmac_ap) {
+             stl_le_p(result, result_len);
+             stw_le_p(result + 10, 1);
+             fill_bss_info(s, result + ESCAN_RESULTS_FIXED);
+@@ -304,6 +314,10 @@ static void bcm_fullmac_credit_map(BCMFullmacState *s)
+  */
+ static void sdio_send_assoc_events(BCMFullmacState *s)
+ {
++    if (!bcm_fullmac_ap) {
++        sdpcm_send_event(s, WLC_E_SET_SSID, 3, 0);      /* no networks */
++        return;
++    }
+     s->associated = true;
+     sdpcm_send_event(s, WLC_E_AUTH, 0, 0);
+     sdpcm_send_event(s, WLC_E_ASSOC, 0, 0);
+@@ -349,7 +363,7 @@ static void sdio_autojoin(void *opaque)
+ {
+     BCMFullmacState *s = (BCMFullmacState *)opaque;
+ 
+-    if (s->associated) {
++    if (s->associated || !bcm_fullmac_ap) {
+         return;
+     }
+     /*
+@@ -369,6 +383,7 @@ static void sdio_autojoin(void *opaque)
+ 
+ static void sdio_arm_autojoin(BCMFullmacState *s)
+ {
++    the_card = s;
+     if (s->associated || !s->join_timer) {
+         return;
+     }
+@@ -376,6 +391,28 @@ static void sdio_arm_autojoin(BCMFullmacState *s)
+                                  10 * NANOSECONDS_PER_SECOND);
+ }
+ 
++/* The access point goes away or comes back. */
++void bcm_fullmac_set_ap(bool up)
++{
++    BCMFullmacState *s = the_card;
++
++    if (up == bcm_fullmac_ap) {
++        return;
++    }
++    bcm_fullmac_ap = up;
++    if (!s) {
++        return;
++    }
++    if (!up) {
++        if (s->associated) {
++            s->associated = false;
++            sdpcm_send_event(s, WLC_E_LINK, 0, 0);
++        }
++    } else if (s->join_timer) {
++        timer_mod(s->join_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + NANOSECONDS_PER_SECOND);
++    }
++}
++
+ /*
+  * How long this build's CDC header is, latched from the request.
+  *
+@@ -489,7 +526,7 @@ void bcm_fullmac_cdc(BCMFullmacState *s, const uint8_t *cdc, uint32_t len,
+         } else if (cmd == WLC_GET_RSSI && payload_len >= 4) {
+             /* Polled to drive the status bar's signal bars; zero reads as no
+              * signal, which is why the icon showed empty. */
+-            stl_le_p(reply + hdrlen, (uint32_t)(int32_t)-45);
++            stl_le_p(reply + hdrlen, (uint32_t)(int32_t)bcm_fullmac_rssi);
+         } else if (cmd == WLC_GET_RATE && payload_len >= 4) {
+             stl_le_p(reply + hdrlen, 108); /* 54 Mbit, in 500 kbit units */
+         } else if (cmd == WLC_GET_VAR && g_str_equal(iovar, "iscanresults") &&
+diff --git a/hw/arm/ipad1.c b/hw/arm/ipad1.c
+index da1bb70..8fc41b4 100644
+--- a/hw/arm/ipad1.c
++++ b/hw/arm/ipad1.c
+@@ -73,6 +73,7 @@
+ #include "ui/input.h"
+ #include "qapi/visitor.h"
+ #include "hw/misc/ios_vibrator.h"
++#include "hw/misc/ios_bridge.h"
+ 
+ /*
+  * One A4 board: everything this machine does differently per product. The
+@@ -403,6 +404,7 @@ struct IPad1MachineState {
+     QEMUTimer *pwroff_timer;             /* system_powerdown gesture */
+     DeviceState *display;                /* its dart2 also serves the scaler */
+     int pwroff_phase, pwroff_step, pwroff_orient;
++    bool usb_brick;                      /* the cable's far end is a wall charger, not a host */
+     bool usb_charger;                    /* the port grants charge current */
+     Chardev *gauge;
+ };
+@@ -710,7 +712,8 @@ static void ipad1_ap_power(void *opaque, int n, int on)
+         timer_del(s->ap_off_timer);
+         s->resume_boot = true;
+         object_property_set_bool(OBJECT(s->pmgr), "keep-timebase", true, &error_abort);
+-        qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
++        /* A subsystem's reset: a wake isn't the guest's reboot, which -no-reboot ends at. */
++        qemu_system_reset_request(SHUTDOWN_CAUSE_SUBSYSTEM_RESET);
+     } else {
+         /*
+          * The rails drop a moment after the command, not inside the I2C write:
+@@ -730,7 +733,9 @@ static void ipad1_machine_reset(MachineState *machine, ResetType type)
+ {
+     IPad1MachineState *s = IPAD1_MACHINE(machine);
+ 
++    ipod_touch_sdio_awake = s->resume_boot;
+     qemu_devices_reset(type);
++    ipod_touch_sdio_awake = false;
+     if (s->resumed) {
+         s->resumed = false;
+         for (int n = 0; n < 3; n++) {
+@@ -1272,6 +1277,7 @@ static void ipad1_i2c_create(IPad1MachineState *s, int n)
+ 
+         if (!strcmp(d->type, TYPE_S5L8930_D1815)) {
+             s->pmu = dev;
++            s5l8930_d1815_set_usb_brick(dev, s->usb_brick);
+             s5l8930_d1815_set_usb_host(dev, s->usb_cable);   /* the cable's far end is a host */
+             if (s->kboot_path && !s->bootrom_path && !s->iboot_path) {
+                 qdev_connect_gpio_out_named(dev, "ap-power", 0,
+@@ -1295,6 +1301,7 @@ static void ipad1_i2c_create(IPad1MachineState *s, int n)
+                 s5l8930_ak8973_set_accel(s->compass, s->accel);
+             }
+             lis302dl_add_controls(s->accel, machine);
++            ios_bridge_add_controls(machine, s->accel);
+         }
+     }
+ }
+@@ -2157,8 +2164,9 @@ static void ipad1_set_usb_cable(Object *obj, bool value, Error **errp)
+         if (s->ltc) {
+             s5l8930_ltc4099_set_usb(s->ltc, value);
+         }
++        s5l8930_d1815_set_usb_brick(s->pmu, s->usb_brick);
+         s5l8930_d1815_set_usb_host(s->pmu, value);
+-        synopsys_usb_set_cable(s->usb_otg, value);
++        synopsys_usb_set_cable(s->usb_otg, value && !s->usb_brick);
+         s5l8930_d1815_usb_cable_event(s->pmu);
+     }
+     ipad1_battery_update(s);
+@@ -2195,6 +2203,7 @@ static void ipad1_battery_update(IPad1MachineState *s)
+         return;
+     }
+     s5l8930_d1815_set_vbat(s->pmu, 3500 + lround(s->battery_level * 6.35));
++    s5l8930_d1815_set_charging(s->pmu, ipad1_battery_charging(s) && s->battery_level < 99.5);
+     if (s->ltc) {
+         s5l8930_ltc4099_set_charging(s->ltc, ipad1_battery_charging(s));
+     }
+@@ -2203,6 +2212,17 @@ static void ipad1_battery_update(IPad1MachineState *s)
+     }
+ }
+ 
++static bool ipad1_get_usb_brick(Object *obj, Error **errp)
++{
++    return IPAD1_MACHINE(obj)->usb_brick;
++}
++
++/* Taken at the next plugging in. */
++static void ipad1_set_usb_brick(Object *obj, bool value, Error **errp)
++{
++    IPAD1_MACHINE(obj)->usb_brick = value;
++}
++
+ static bool ipad1_get_usb_charger(Object *obj, Error **errp)
+ {
+     return IPAD1_MACHINE(obj)->usb_charger;
+@@ -2551,6 +2571,7 @@ static void ipad1_class_init(ObjectClass *klass, const void *data)
+     /* The iPod machine's names, so the app bridge drives both unchanged. */
+     object_class_property_add_bool(klass, "usb-attached", ipad1_get_usb_cable,
+                                    ipad1_set_usb_cable);
++    object_class_property_add_bool(klass, "usb-brick", ipad1_get_usb_brick, ipad1_set_usb_brick);
+     object_class_property_add_bool(klass, "usb-charger", ipad1_get_usb_charger,
+                                    ipad1_set_usb_charger);
+     object_class_property_set_description(klass, "usb-charger",
 diff --git a/hw/arm/ipod_touch_amc.c b/hw/arm/ipod_touch_amc.c
 index cc37024..68ba775 100644
 --- a/hw/arm/ipod_touch_amc.c
@@ -17,6 +333,84 @@ index cc37024..68ba775 100644
  /* AMC 2.0's engine-local addresses are the driver's (80685590): the aperture from 64 KiB on is local 0, and its first
   * 64 KiB local 0x20000. The window registers give their sizes. */
  static hwaddr amc_addr_20(IPodTouchAMCState *s, bool local, uint32_t addr, uint32_t size)
+diff --git a/hw/arm/ipod_touch_lis302dl.c b/hw/arm/ipod_touch_lis302dl.c
+index f15b252..0895c5b 100644
+--- a/hw/arm/ipod_touch_lis302dl.c
++++ b/hw/arm/ipod_touch_lis302dl.c
+@@ -73,6 +73,9 @@ static void lis302dl_mounted(LIS302DLState *s, const double g[3], int out[3])
+ 
+ static bool lis302dl_moving(LIS302DLState *s, int64_t now)
+ {
++    if (s->live) {
++        return false;
++    }
+     return s->motion_start_ns >= 0 && now >= s->motion_start_ns &&
+            now < s->motion_start_ns + s->motion_ns;
+ }
+@@ -97,11 +100,31 @@ static void lis302dl_turned(const double v[3], const double k[3], double t, doub
+     }
+ }
+ 
++/* What the host's own sensors say, from now on. */
++void lis302dl_set_live(LIS302DLState *s, const double a[3], const double w[3], const double n[3])
++{
++    double len = sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
++
++    s->live = true;
++    for (int i = 0; i < 3; i++) {
++        s->live_g[i] = CLAMP(a[i], -2, 2);
++        s->live_w[i] = CLAMP(w[i], -35, 35);
++        if (len > 0.1) {
++            s->live_n[i] = n[i] / len;
++        }
++    }
++}
++
+ /* The device's gravity vector (in g) at `now`: along the turn while moving. */
+ static void lis302dl_gravity(LIS302DLState *s, int64_t now, double g[3])
+ {
+     double speed;
+ 
++    if (s->live) {
++        memcpy(g, s->live_g, sizeof(s->live_g));
++        return;
++    }
++
+     if (!lis302dl_moving(s, now)) {
+         ipod_attitude_gravity(s->pitch_mdeg / 1000.0, s->roll_mdeg / 1000.0, s->flat_pose, g);
+         return;
+@@ -114,6 +137,10 @@ void lis302dl_down_and_north(LIS302DLState *s, int64_t now, double g[3], double
+     double speed;
+ 
+     lis302dl_gravity(s, now, g);
++    if (s->live) {
++        memcpy(n, s->live_n, sizeof(s->live_n));
++        return;
++    }
+     if (!lis302dl_moving(s, now)) {
+         ipod_attitude_north(g, s->motion, s->heading_mdeg / 1000.0, n);
+         return;
+@@ -148,6 +175,11 @@ bool lis302dl_motion_rate(LIS302DLState *s, int64_t now, double w[3])
+     bool moving = lis302dl_moving(s, now);
+     double speed = 0;
+ 
++    if (s->live) {
++        memcpy(w, s->live_w, sizeof(s->live_w));
++        return true;
++    }
++
+     if (moving) {
+         lis302dl_progress(s, now, &speed);
+     }
+@@ -254,7 +286,7 @@ static void lis302dl_sample(LIS302DLState *s, int64_t now)
+     s->last_sample_ns = now;
+     int values[3] = { lis302dl_counts(s, s->base_x), lis302dl_counts(s, s->base_y),
+                       lis302dl_counts(s, s->base_z) };
+-    if (lis302dl_moving(s, now)) {
++    if (s->live || lis302dl_moving(s, now)) {
+         double g[3];
+         lis302dl_gravity(s, now, g);
+         lis302dl_mounted(s, g, values);
 diff --git a/hw/arm/ipod_touch_multitouch.c b/hw/arm/ipod_touch_multitouch.c
 index 4326a6f..80e5a40 100644
 --- a/hw/arm/ipod_touch_multitouch.c
@@ -29,6 +423,24 @@ index 4326a6f..80e5a40 100644
  /*
   * iPhone 3GS (N88): an N1 sensor too, family 0x54. Its mtprops entry is "N1F54,1", firmware 0x0066 (3.1.3
   * iPhone.mtprops, the file the kernel downloads on 3.1.3 and 4.x alike). Surface as the N81 profile; frame_*
+diff --git a/hw/arm/ipod_touch_sdio.c b/hw/arm/ipod_touch_sdio.c
+index 5c4deb0..e0cc223 100644
+--- a/hw/arm/ipod_touch_sdio.c
++++ b/hw/arm/ipod_touch_sdio.c
+@@ -979,8 +979,13 @@ static void ipod_touch_sdio_init(Object *obj)
+  * that claims its firmware is already up, never completes a download, and
+  * AppleBCMWLAN panics after its 60 s watchdog.
+  */
++bool ipod_touch_sdio_awake;
++
+ static void ipod_touch_sdio_reset(DeviceState *dev)
+ {
++    if (ipod_touch_sdio_awake) {
++        return;
++    }
+     IPodTouchSDIOState *s = IPOD_TOUCH_SDIO(dev);
+     SDPCMFrame *f;
+ 
 diff --git a/hw/arm/s5l8930_display.c b/hw/arm/s5l8930_display.c
 index a8b9547..8b61efb 100644
 --- a/hw/arm/s5l8930_display.c
@@ -150,6 +562,102 @@ index a8b9547..8b61efb 100644
      s->pipe[0].h5p = s->pipe[1].h5p = s->h5p;
      if (s->pw || s->ph) {
          if (s->pw < 64 || s->ph < 64 || s->pw > 2047 || s->ph > 2047) {
+diff --git a/hw/arm/s5l8930_i2c.c b/hw/arm/s5l8930_i2c.c
+index 5ebec26..f12b8e6 100644
+--- a/hw/arm/s5l8930_i2c.c
++++ b/hw/arm/s5l8930_i2c.c
+@@ -256,6 +256,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(S5L8930D1815State, S5L8930_D1815)
+  * (DT function-acc_detect STAT 0x05): no accessory, left 0.
+  */
+ #define PMU_STATUS_A_VBUS   (1u << 3)
++#define PMU_STATUS_B_CHG    (3u << 1)   /* 4.0's IsCharging: either (806d7ae0) */
+ #define PMU_STATUS_C        0x09    /* GPIO input levels, bit n = GPIO n+1 */
+ #define PMU_GPIO6_BATT_SWI  (1u << 5)   /* DT event_name-gpio6 'battery' */
+ #define PMU_IRQ_MASK        0x0C    /* A-F; start writes FF 5F FF FF FF FF */
+@@ -273,6 +274,8 @@ OBJECT_DECLARE_SIMPLE_TYPE(S5L8930D1815State, S5L8930_D1815)
+ #define PMU_ADC_MUX_VBAT    4
+ #define PMU_ADC_MUX_BRICK   6       /* DT function-brick_id_voltage 'Vcda' 06 */
+ #define PMU_ADC_MUX_TJUNC   8       /* the die (d1815_adc_done) */
++/* VBUS, mV = adc * 5500 / 4096: under 4.4 V 4.0 takes the supply for sagging and draws 50 mA (806d8544) */
++#define PMU_ADC_MUX_VBUS    15
+ #define PMU_ADC_MUX_TCAL    10      /* the calibration resistor */
+ #define PMU_ADC_MUX_NTC     0x7884  /* tbat, adc_in7, tdev1-4: 10k NTCs */
+ #define PMU_ADC_NTC_25C     0x333
+@@ -325,6 +328,9 @@ struct S5L8930D1815State {
+     uint16_t vbat_mv;       /* what ADC mux 4 measures; 0 = the 3900 default */
+     bool usb_host;          /* a host's cable: VBUS, and its pull-downs on D+/D-
+                              * (ADC mux 6 reads 0) */
++    bool charging;          /* the charger runs: a cable that gives current, and a battery that isn't full */
++    bool usb_brick;         /* ... or a 5 W charger: 2.0 V on D+, 2.7 V on D- */
++    bool brick_n;           /* the next reading is D-'s (what 4.0 reads in this order is a 1 A charger) */
+     bool restarting;        /* the next reset is this PMU's own 0x7B restart */
+     qemu_irq ap_power;      /* "ap-power" out: the AP's rails, 0 while it hibernates */
+     bool ap_off;            /* hibernating: the AP is unpowered, DRAM in self-refresh */
+@@ -388,6 +394,21 @@ static void d1815_update_irq(S5L8930D1815State *s)
+ 
+ /* Completion arrives as an event, not inline: the driver arms its own timeout
+  * before waiting, and an IRQ from inside the register write would beat it. */
++/* The dock connector's data lines, one reading each. */
++static uint16_t d1815_brick_id(S5L8930D1815State *s)
++{
++    bool n = s->brick_n;
++
++    if (!s->usb_host) {
++        return 0x800;
++    }
++    if (!s->usb_brick) {
++        return 0;
++    }
++    s->brick_n = !n;
++    return (n ? 2000 : 2700) * 4096 / 5000;
++}
++
+ static void d1815_adc_done(void *opaque)
+ {
+     S5L8930D1815State *s = opaque;
+@@ -433,7 +454,8 @@ static void d1815_adc_done(void *opaque)
+     unsigned mux = s->regs[PMU_ADC_CTRL] & 0xf;
+     unsigned mv = s->vbat_mv ? s->vbat_mv : 3900;
+     uint16_t v = mux == PMU_ADC_MUX_VBAT ? MIN((mv - 2500) * 4096 / 2000, 0xfff) :
+-                 mux == PMU_ADC_MUX_BRICK ? (s->usb_host ? 0 : 0x800) :
++                 mux == PMU_ADC_MUX_BRICK ? d1815_brick_id(s) :
++                 mux == PMU_ADC_MUX_VBUS ? (s->usb_host ? 5000 * 4096 / 5500 : 0) :
+                  mux == PMU_ADC_MUX_TJUNC ? PMU_ADC_TJUNC_30C :
+                  mux == PMU_ADC_MUX_TCAL ? PMU_ADC_TCAL :
+                  (1u << mux) & PMU_ADC_MUX_NTC ? PMU_ADC_NTC_25C : 0x800;
+@@ -502,11 +524,22 @@ bool s5l8930_d1815_take_suspend(DeviceState *dev)
+     return true;
+ }
+ 
++void s5l8930_d1815_set_usb_brick(DeviceState *dev, bool brick)
++{
++    S5L8930_D1815(dev)->usb_brick = brick;
++}
++
+ void s5l8930_d1815_set_usb_host(DeviceState *dev, bool host)
+ {
++    S5L8930_D1815(dev)->brick_n = false;
+     S5L8930_D1815(dev)->usb_host = host;
+ }
+ 
++void s5l8930_d1815_set_charging(DeviceState *dev, bool charging)
++{
++    S5L8930_D1815(dev)->charging = charging;
++}
++
+ void s5l8930_d1815_set_vbat(DeviceState *dev, unsigned mv)
+ {
+     S5L8930_D1815(dev)->vbat_mv = MAX(mv, 2500);
+@@ -559,6 +592,9 @@ static uint8_t d1815_recv(I2CSlave *i2c)
+     case PMU_STATUS:
+         v |= s->usb_host ? PMU_STATUS_A_VBUS : 0;
+         break;
++    case PMU_STATUS + 1:
++        v |= s->charging ? PMU_STATUS_B_CHG : 0;
++        break;
+     case PMU_RTC_COUNT:
+         /* Snapshot on the low byte so the 4 bytes describe one instant. */
+         s->rtc_latch = d1815_rtc_count(s);
 diff --git a/hw/misc/ios_baseband.c b/hw/misc/ios_baseband.c
 index b8bc839..f28ef3a 100644
 --- a/hw/misc/ios_baseband.c
@@ -163,3 +671,377 @@ index b8bc839..f28ef3a 100644
      snprintf(s->bb.plmn, sizeof(s->bb.plmn), "00101");
      snprintf(s->bb.imei, sizeof(s->bb.imei), "000000001234569");
      snprintf(s->bb.imsi, sizeof(s->bb.imsi), "001010000000001");
+diff --git a/hw/misc/ios_bridge.c b/hw/misc/ios_bridge.c
+new file mode 100644
+index 0000000..e3c416d
+--- /dev/null
++++ b/hw/misc/ios_bridge.c
+@@ -0,0 +1,220 @@
++/*
++ * The host application's side of the guest's radios, sensors and camera, where the host isn't a Mac.
++ *
++ * In, by QMP (qom-set /machine ...):
++ *   wifi-rssi   dBm the access point is heard at
++ *   wifi-up     whether there is an access point at all
++ *   motion      "ax ay az wx wy wz nx ny nz": acceleration in g and rotation in rad/s about the device's axes (x right, y
++ *               to the top edge, z out of the screen) as iOS counts them, and level magnetic north in them
++ * In, by file: IOS_BRIDGE_CAMERA, a mapped file the application writes camera pictures to (struct CameraFile).
++ * Out: IOS_BRIDGE_EVENTS, a FIFO of lines: "vib 0|1", "cam off|back|front", "mic 0|1".
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#include "qemu/osdep.h"
++#include <math.h>
++#include <sys/mman.h>
++#include "qemu/atomic.h"
++#include "qapi/error.h"
++#include "qapi/visitor.h"
++#include "hw/arm/ios-camera.h"
++#include "hw/arm/ipod_touch_lis302dl.h"
++#include "hw/misc/ios_bridge.h"
++#include "hw/misc/ios_vibrator.h"
++#include "hw/net/bcm_fullmac.h"
++
++void ios_bridge_event(const char *line)
++{
++    static int fd = -2;
++    char buf[64];
++    int n, f = qatomic_read(&fd);
++
++    if (f == -2) {
++        const char *path = getenv("IOS_BRIDGE_EVENTS");
++
++        /* Read and write: opening never waits for the reader, and a reader that left is no SIGPIPE. */
++        f = path ? open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC) : -1;
++        qatomic_set(&fd, f);
++    }
++    if (f < 0) {
++        return;
++    }
++    n = snprintf(buf, sizeof(buf), "%s\n", line);
++    if (write(f, buf, MIN(n, (int)sizeof(buf) - 1)) < 0) {
++        /* full: nobody reads */
++    }
++}
++
++/* ---- Wi-Fi and motion --------------------------------------------------- */
++
++static void bridge_get_rssi(Object *obj, Visitor *v, const char *name, void *opaque, Error **errp)
++{
++    int64_t val = bcm_fullmac_rssi;
++
++    visit_type_int(v, name, &val, errp);
++}
++
++static void bridge_set_rssi(Object *obj, Visitor *v, const char *name, void *opaque, Error **errp)
++{
++    int64_t val;
++
++    if (visit_type_int(v, name, &val, errp)) {
++        bcm_fullmac_rssi = CLAMP(val, -120, -10);
++    }
++}
++
++static bool bridge_get_up(Object *obj, Error **errp)
++{
++    return bcm_fullmac_ap;
++}
++
++static void bridge_set_up(Object *obj, bool value, Error **errp)
++{
++    bcm_fullmac_set_ap(value);
++}
++
++static LIS302DLState *bridge_accel;
++
++static void bridge_set_motion(Object *obj, const char *value, Error **errp)
++{
++    double a[3], w[3], n[3];
++
++    if (sscanf(value, "%lf %lf %lf %lf %lf %lf %lf %lf %lf", &a[0], &a[1], &a[2], &w[0], &w[1], &w[2],
++               &n[0], &n[1], &n[2]) != 9) {
++        error_setg(errp, "motion is nine numbers");
++        return;
++    }
++    for (int i = 0; i < 3; i++) {
++        if (!isfinite(a[i]) || !isfinite(w[i]) || !isfinite(n[i])) {
++            error_setg(errp, "motion must be finite");
++            return;
++        }
++    }
++    if (bridge_accel) {
++        lis302dl_set_live(bridge_accel, a, w, n);
++    }
++}
++
++static void bridge_vibrate(bool on)
++{
++    ios_bridge_event(on ? "vib 1" : "vib 0");
++}
++
++void ios_bridge_add_controls(Object *machine, void *accel)
++{
++    ios_vibrator_changed = bridge_vibrate;
++    bridge_accel = accel;
++    object_property_add(machine, "wifi-rssi", "int", bridge_get_rssi, bridge_set_rssi, NULL, NULL);
++    object_property_add_bool(machine, "wifi-up", bridge_get_up, bridge_set_up);
++    object_property_add_str(machine, "motion", NULL, bridge_set_motion);
++}
++
++/* ---- camera -------------------------------------------------------------- */
++#ifndef CONFIG_DARWIN
++
++#define CAMERA_MAX (1600 * 1200 * 3 / 2)
++
++/* Little endian. The application fills the slot `newest` doesn't name, then names it. */
++typedef struct CameraFile {
++    uint32_t newest;                    /* 0 none yet, else slot + 1 */
++    uint32_t w[2], h[2];
++    uint32_t front[2];
++    uint32_t pad[9];
++    uint8_t nv12[2][CAMERA_MAX];        /* full range, as sensors give it: Y, then CbCr */
++} CameraFile;
++
++static const CameraFile *camera_file(void)
++{
++    static const CameraFile *file;
++    static bool tried;
++
++    if (!tried) {
++        const char *path = getenv("IOS_BRIDGE_CAMERA");
++        int fd = path ? open(path, O_RDONLY | O_CLOEXEC) : -1;
++        struct stat st;
++
++        tried = true;
++        if (fd >= 0) {
++            if (!fstat(fd, &st) && st.st_size >= sizeof(CameraFile)) {
++                void *p = mmap(NULL, sizeof(CameraFile), PROT_READ, MAP_SHARED, fd, 0);
++
++                file = p == MAP_FAILED ? NULL : p;
++            }
++            close(fd);
++        }
++    }
++    return file;
++}
++
++static int camera_side = -1;            /* what the application was told: -1 off, 0 back, 1 front */
++
++static void camera_tell(int side)
++{
++    if (side != camera_side) {
++        camera_side = side;
++        ios_bridge_event(side < 0 ? "cam off" : side ? "cam front" : "cam back");
++    }
++}
++
++void ios_camera_stream(bool on)
++{
++    if (!on) {
++        camera_tell(-1);
++    }
++}
++
++bool ios_camera_frame(const IosCameraView *v, uint8_t *luma, uint8_t *chroma)
++{
++    const CameraFile *f = camera_file();
++    uint32_t n, sw, sh, cw, ch, x0, y0;
++    const uint8_t *y, *c;
++
++    if (!f) {
++        return false;
++    }
++    camera_tell(v->front);
++    n = qatomic_load_acquire(&f->newest);
++    if (n != 1 && n != 2) {
++        goto black;
++    }
++    sw = f->w[n - 1], sh = f->h[n - 1];
++    if (!sw || !sh || (sw | sh) & 1 || sw > 4096 || sh > 4096 || (size_t)sw * sh * 3 / 2 > CAMERA_MAX ||
++        f->front[n - 1] != v->front) {
++        goto black;
++    }
++    y = f->nv12[n - 1], c = y + (size_t)sw * sh;
++    /* The middle of the picture, in the frame's shape. */
++    cw = MIN(sw, (uint32_t)((uint64_t)sh * v->w / v->h)), ch = MIN(sh, (uint32_t)((uint64_t)sw * v->h / v->w));
++    x0 = (sw - cw) / 2, y0 = (sh - ch) / 2;
++    for (unsigned j = 0; j < v->h; j++) {
++        uint32_t sy = y0 + (uint32_t)((uint64_t)j * ch / v->h);
++        uint32_t step = ((uint64_t)cw << 16) / v->w, at = step / 2;
++        const uint8_t *row = y + (size_t)sy * sw + x0;
++        uint8_t *out = luma + (size_t)j * v->w;
++
++        for (unsigned i = 0; i < v->w; i++, at += step) {
++            uint32_t p = at >> 16, q = MIN(p + 1, cw - 1), t = (at >> 8) & 0xff;
++            uint32_t l = (row[p] * (256 - t) + row[q] * t) >> 8;
++
++            out[i] = v->video_range ? 16 + l * 219 / 255 : l;
++        }
++        if (!(j & 1)) {
++            const uint8_t *crow = c + (size_t)(sy / 2) * sw + (x0 & ~1u);
++            uint8_t *cout = chroma + (size_t)(j / 2) * v->w;
++
++            at = step / 2;
++            for (unsigned i = 0; i + 1 < v->w; i += 2, at += 2 * step) {
++                uint32_t p = (at >> 16) & ~1u;
++
++                cout[i] = crow[p];
++                cout[i + 1] = crow[p + 1];
++            }
++        }
++    }
++    return true;
++black:
++    memset(luma, v->video_range ? 16 : 0, (size_t)v->w * v->h);
++    memset(chroma, 128, (size_t)v->w * v->h / 2);
++    return true;
++}
++#endif
+diff --git a/hw/misc/ios_vibrator.c b/hw/misc/ios_vibrator.c
+index f4641c4..2734102 100644
+--- a/hw/misc/ios_vibrator.c
++++ b/hw/misc/ios_vibrator.c
+@@ -9,6 +9,8 @@
+ #include "qom/object.h"
+ #include "hw/misc/ios_vibrator.h"
+ 
++void (*ios_vibrator_changed)(bool on);
++
+ static int vibrator_on;
+ static uint64_t vibrator_pulses;
+ static unsigned vibrator_drives;    /* bit n: drive n is high (QEMU thread) */
+@@ -36,6 +38,9 @@ static void vibrator_set(void *opaque, int n, int level)
+         qatomic_inc(&vibrator_pulses);
+     }
+     qatomic_set(&vibrator_on, on);
++    if (ios_vibrator_changed) {
++        ios_vibrator_changed(on);
++    }
+ }
+ 
+ static bool vibrator_get_prop(Object *obj, Error **errp)
+diff --git a/hw/misc/meson.build b/hw/misc/meson.build
+index 5aa8c06..c9e0765 100644
+--- a/hw/misc/meson.build
++++ b/hw/misc/meson.build
+@@ -25,6 +25,7 @@ system_ss.add(when: 'CONFIG_IOSB', if_true: files('iosb.c'))
+ system_ss.add(when: 'CONFIG_IOS_BASEBAND', if_true: files('ios_baseband.c', 'ios_baseband_core.c', 'ios_baseband_gps.c'))
+ # The iPhones' vibration motor: every board with one has the modem.
+ system_ss.add(when: 'CONFIG_IOS_BASEBAND', if_true: files('ios_vibrator.c'))
++arm_ss.add(when: 'CONFIG_IPAD1', if_true: files('ios_bridge.c'))
+ 
+ # virt devices
+ system_ss.add(when: 'CONFIG_VIRT_CTRL', if_true: files('virt_ctrl.c'))
+diff --git a/include/hw/arm/ios-camera.h b/include/hw/arm/ios-camera.h
+index 046e53d..c5fc86f 100644
+--- a/include/hw/arm/ios-camera.h
++++ b/include/hw/arm/ios-camera.h
+@@ -26,10 +26,10 @@ void ios_camera_stream(bool on);
+ bool ios_camera_frame(const IosCameraView *view, uint8_t *luma, uint8_t *chroma);
+ /* The machine's "camera-file": a picture in the camera's place. */
+ void ios_camera_add_file(Object *machine);
+-#else
++#else   /* hw/misc/ios_bridge.c: what the application writes to its camera file */
+ static inline void ios_camera_add_file(Object *machine) {}
+-static inline void ios_camera_stream(bool on) {}
+-static inline bool ios_camera_frame(const IosCameraView *view, uint8_t *luma, uint8_t *chroma) { return false; }
++void ios_camera_stream(bool on);
++bool ios_camera_frame(const IosCameraView *view, uint8_t *luma, uint8_t *chroma);
+ #endif
+ 
+ #endif
+diff --git a/include/hw/arm/ipod_touch_lis302dl.h b/include/hw/arm/ipod_touch_lis302dl.h
+index 7388b08..aca024d 100644
+--- a/include/hw/arm/ipod_touch_lis302dl.h
++++ b/include/hw/arm/ipod_touch_lis302dl.h
+@@ -52,6 +52,8 @@ typedef struct LIS302DLState {
+ 	int32_t pitch_mdeg, roll_mdeg;
+ 	int32_t heading_mdeg;  /* the way it faces (ipod_attitude_north), which a compass reads */
+ 	bool flat_pose;
++	bool live;             /* the host's own sensors drive it (lis302dl_set_live) */
++	double live_g[3], live_w[3], live_n[3];    /* g, rad/s, and toward magnetic north */
+ 	uint32_t orientation;  /* last orientation applied via QMP */
+ 	uint16_t ctrl_reg1;
+ 	uint16_t ctrl_reg2;
+@@ -79,6 +81,8 @@ typedef struct LIS302DLState {
+ void lis302dl_apply_orientation(LIS302DLState *s, uint32_t o);
+ bool lis302dl_apply_attitude(LIS302DLState *s, double pitch, double roll, bool flat);
+ void lis302dl_shake(LIS302DLState *s);
++/* Acceleration (g), rotation (rad/s) and level magnetic north in device axes, as the host's sensors read them. */
++void lis302dl_set_live(LIS302DLState *s, const double a[3], const double w[3], const double n[3]);
+ /* The app's tilt, turn and shake, as the machine's accel-* properties. */
+ void lis302dl_add_controls(LIS302DLState *s, Object *machine);
+ /* The device's rotation rate (rad/s, device axes) at `now` while an attitude change turns it; false at rest. */
+diff --git a/include/hw/arm/ipod_touch_sdio.h b/include/hw/arm/ipod_touch_sdio.h
+index 02700fa..406ee01 100644
+--- a/include/hw/arm/ipod_touch_sdio.h
++++ b/include/hw/arm/ipod_touch_sdio.h
+@@ -270,4 +270,7 @@ uint32_t ipod_touch_sdio_command_buf(IPodTouchSDIOState *s, uint32_t cmd,
+ /* The card's interrupt line: the dongle has something for the host. */
+ bool ipod_touch_sdio_card_irq(IPodTouchSDIOState *s);
+ 
++/* The reset under way is the AP's wake from hibernate: the card kept its power ("wifi is staying up!"). */
++extern bool ipod_touch_sdio_awake;
++
+ #endif
+diff --git a/include/hw/arm/s5l8930.h b/include/hw/arm/s5l8930.h
+index a41f76d..6fe4958 100644
+--- a/include/hw/arm/s5l8930.h
++++ b/include/hw/arm/s5l8930.h
+@@ -197,7 +197,10 @@ void s5l8930_d1815_usb_cable_event(DeviceState *dev);
+ void s5l8930_d1815_set_vbat(DeviceState *dev, unsigned mv);
+ /* A USB host on the dock connector: its 15 kOhm pull-downs hold D+/D- near 0 V, which is what
+  * ADC mux 6 (DT function-brick_id_voltage) measures; otherwise the lines float mid-scale. */
++void s5l8930_d1815_set_charging(DeviceState *dev, bool charging);
+ void s5l8930_d1815_set_usb_host(DeviceState *dev, bool host);
++/* With the cable in: Apple's 5 W charger at its end. */
++void s5l8930_d1815_set_usb_brick(DeviceState *dev, bool brick);
+ /* The guest has powered off: the standby write, or the halt-with-cable restart into the power-off simulation. */
+ bool s5l8930_d1815_guest_shutdown_confirmed(void);
+ /* A wake from hibernate: the suspend marker in scratch 0x8F, taken as LLB takes it. */
+diff --git a/include/hw/misc/ios_bridge.h b/include/hw/misc/ios_bridge.h
+new file mode 100644
+index 0000000..3cfbb31
+--- /dev/null
++++ b/include/hw/misc/ios_bridge.h
+@@ -0,0 +1,12 @@
++/* What a host application on Android or Linux exchanges with the guest's hardware (hw/misc/ios_bridge.c). */
++#ifndef HW_MISC_IOS_BRIDGE_H
++#define HW_MISC_IOS_BRIDGE_H
++
++#include "qom/object.h"
++
++/* A line for the application ("vib 1", "cam back", "mic 0"), in the FIFO named by IOS_BRIDGE_EVENTS. Any thread. */
++void ios_bridge_event(const char *line);
++/* The machine's "wifi-rssi", "wifi-up" and "motion". accel: its LIS302DL, or NULL. */
++void ios_bridge_add_controls(Object *machine, void *accel);
++
++#endif
+diff --git a/include/hw/misc/ios_vibrator.h b/include/hw/misc/ios_vibrator.h
+index d1bf287..63665ac 100644
+--- a/include/hw/misc/ios_vibrator.h
++++ b/include/hw/misc/ios_vibrator.h
+@@ -17,4 +17,7 @@ bool ios_vibrator_get(uint64_t *pulses);
+  * also gives the machine a read-only "vibrator" property (QMP's view of the same state). */
+ qemu_irq ios_vibrator_line(Object *machine);
+ 
++/* Told of every start and stop, on the QEMU thread. */
++extern void (*ios_vibrator_changed)(bool on);
++
+ #endif
+diff --git a/include/hw/net/bcm_fullmac.h b/include/hw/net/bcm_fullmac.h
+index 1336fd6..6156a1a 100644
+--- a/include/hw/net/bcm_fullmac.h
++++ b/include/hw/net/bcm_fullmac.h
+@@ -209,6 +209,11 @@ typedef struct BCMFullmacState {
+     uint32_t toe, toe_ol;
+     unsigned tx_log, host_rx_log;
+ } BCMFullmacState;
++
++/* The access point as the host has it: how loud, and whether there is one. */
++extern int bcm_fullmac_rssi;
++extern bool bcm_fullmac_ap;
++void bcm_fullmac_set_ap(bool up);
+ extern const uint8_t bcm_fullmac_default_bssid[6];
+ void bcm_fullmac_init(BCMFullmacState *, BCMFullmacSend, BCMFullmacCanReceive,
+                       void *);

@@ -307,6 +307,18 @@ public final class Builder {
         special(s, 0, TOP - 4, "NANDDRIVERSIGN", 0, new int[8], p);
     }
 
+    /** iOS's location service asks this address instead of Apple's (gone since): the app answers there (Link.Places). Same
+     *  length, in the volume's locationd; the store keeps every byte inverted. Done once; older devices get it too. */
+    static void locationServer(File device) throws IOException {
+        byte[] old = "https://iphone-services.apple.com/clls/wloc".getBytes(StandardCharsets.US_ASCII), own = "http://10.0.2.100:8080/xxxxxxxxxx/clls/wloc".getBytes(StandardCharsets.US_ASCII), now = new byte[old.length];
+        try (RandomAccessFile f = new RandomAccessFile(new File(device, "nand/bus0-ce2.pages"), "rw")) {
+            f.seek(84610668);
+            f.readFully(now);
+            for (int i = 0; i < now.length; i++) { now[i] = (byte) ~now[i]; own[i] = (byte) ~own[i]; }
+            if (Arrays.equals(now, old)) { f.seek(84610668); f.write(own); }
+        }
+    }
+
     // ---- recipe.bin (gzip): written by tools/MakeRecipe
 
     static byte[] blob(DataInputStream in) throws IOException { byte[] b = new byte[in.readInt()]; in.readFully(b); return b; }

@@ -46,6 +46,16 @@ final class Qmp {
     void set(String property, boolean on) {
         send("{\"execute\":\"qom-set\",\"arguments\":{\"path\":\"/machine\",\"property\":\"" + property + "\",\"value\":" + on + "}}");
     }
+    void set(String path, String property, Object value) {
+        String v = value instanceof String ? "\"" + ((String) value).replaceAll("[\\\\\"\\p{Cntrl}]", "") + "\"" : value.toString();
+        send("{\"execute\":\"qom-set\",\"arguments\":{\"path\":\"" + path + "\",\"property\":\"" + property + "\",\"value\":" + v + "}}");
+    }
+    private final java.util.concurrent.atomic.AtomicReference<String> motion = new java.util.concurrent.atomic.AtomicReference<>();
+    /** Only the newest counts: one that is still waiting is replaced. */
+    void motion(String v) {
+        if (motion.getAndSet(v) != null) return;
+        try { q.execute(() -> { String m = motion.getAndSet(null); if (m != null) write("{\"execute\":\"qom-set\",\"arguments\":{\"path\":\"/machine\",\"property\":\"motion\",\"value\":\"" + m + "\"}}"); }); } catch (RejectedExecutionException e) { /* closing */ }
+    }
     /** Volume has no property: the board takes it from the keyboard as Super and - or =. */
     void volume(boolean up, boolean down) {
         String k = "{\"type\":\"key\",\"data\":{\"down\":" + down + ",\"key\":{\"type\":\"qcode\",\"data\":\"", m = k + "meta_l\"}}}", v = k + (up ? "equal" : "minus") + "\"}}}";
