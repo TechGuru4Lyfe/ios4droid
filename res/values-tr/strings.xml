@@ -1,18 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="intro">Herkese açık ilk iOS 4 olan iOS 4.0\'ı (8A293) kendi yazılım dosyandan çalıştırır.\n\niPhone3,1_4.0_8A293_Restore.ipsw dosyasını seç. Uygulamada Apple dosyası yoktur.\n\nKurulum için yaklaşık 4 GB boş alan gerekir, sonrasında yaklaşık 1,5 GB kalır.</string>
-    <string name="ready">iOS 4.0 hazır. Yaptığın değişiklikler saklanır.\n\nÇalışırken günlük veya durdurma için Geri\'ye bas. Düzgün kapatmak için sağ kenardaki güç tuşunu basılı tut.</string>
+    <string name="ready">iOS %1$s hazır. Yaptığın değişiklikler saklanır.\n\nÇalışırken uygulama yükleme, jailbreak, günlük veya durdurma için Geri\'ye bas. Düzgün kapatmak için sağ kenardaki güç tuşunu basılı tut.</string>
     <string name="choose">IPSW dosyasını seç</string>
     <string name="start">Aç</string>
     <string name="reset">Fabrika ayarlarına dön</string>
-    <string name="reset_ask">iOS\'ta yaptığın her şey silinip baştan başlansın mı?</string>
+    <string name="reset_ask">iOS %1$s\'da yaptığın her şey silinip baştan başlansın mı?</string>
     <string name="remove">Cihazı kaldır</string>
-    <string name="remove_ask">iOS 4.0 bu uygulamadan silinsin mi? IPSW dosyası yeniden gerekecek.</string>
+    <string name="remove_ask">iOS %1$s bu uygulamadan silinsin mi? IPSW dosyası yeniden gerekecek.</string>
     <string name="cancel">Vazgeç</string>
     <string name="copying">Dosya kopyalanıyor…</string>
-    <string name="preparing">iOS 4.0 hazırlanıyor… %%%1$d</string>
+    <string name="preparing">iOS %2$s hazırlanıyor… %%%1$d</string>
     <string name="space">Yer yetersiz: yaklaşık 4 GB boşaltıp yeniden dene.</string>
-    <string name="bad">Beklenen dosya bu değil (iPhone 4, iOS 4.0, 8A293) ya da bozuk: %1$s</string>
+    <string name="bad">Beklenen dosya bu değil (iPhone 4, iOS %1$s, %2$s) ya da bozuk: %3$s</string>
     <string name="failed">Kurulum başarısız: %1$s</string>
     <string name="ended">Emülatör durdu: %1$s</string>
     <string name="booting">Açılıyor, bir iki dakika sürebilir</string>
@@ -33,8 +33,13 @@
     <string name="ipa_bad">Bu bir iPhone uygulaması (.ipa) değil ya da bozuk.%1$s</string>
     <string name="ipa_encrypted">Bu uygulama kopya korumalı bir App Store indirmesi; yalnızca onu alan Apple kimliğinin cihazlarında çalışır. Korumasız bir sürüm kullan, örneğin kendi derlediğin.%1$s</string>
     <string name="ipa_arch">Bu uygulamada iPhone 4 için 32 bit sürüm yok.%1$s</string>
-    <string name="ipa_newer">Bu uygulama iOS %1$s veya üstünü istiyor. Bu, iOS 4.0.</string>
+    <string name="ipa_newer">Bu uygulama iOS %1$s veya üstünü istiyor. Bu, iOS %2$s.</string>
     <string name="ipa_refused">iOS uygulamayı kabul etmedi: %1$s</string>
     <string name="work_failed">Olmadı: %1$s</string>
     <string name="no_hand">Uygulama bu iOS\'un içine erişemiyor. Emülatörü durdurup yeniden aç. Düzelmezse cihazı kaldırıp yeniden kur.</string>
+    <string name="version">iOS %1$s</string>
+    <string name="version_ready">Hazır</string>
+    <string name="version_none">Kurulu değil</string>
+    <string name="intro5">Bildirim Merkezi olan ilk iOS\'u, iOS 5.0\'ı (9A334) kendi yazılım dosyandan çalıştırır.\n\niPhone3,1_5.0_9A334_Restore.ipsw dosyasını seç. Uygulamada Apple dosyası yoktur. iOS 4.0\'ın olduğu gibi kalır.\n\nKurulum için yaklaşık 4 GB boş alan gerekir, sonrasında yaklaşık 1,5 GB kalır.</string>
+    <string name="first5">İlk açılışta iOS 5\'in kendi kurulumu dil, Wi-Fi ve Apple\'ın koşullarını sorar. Set Up as New iPhone\'u seç, Apple ID adımını atla.</string>
 </resources>

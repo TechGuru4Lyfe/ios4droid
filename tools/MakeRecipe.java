@@ -1,11 +1,9 @@
 package com.techguru.ios4droid;
 import java.io.*; import java.nio.file.*; import java.util.*; import java.util.zip.*;
-/** MakeRecipe DEV NAND.pre NAND.post IPSW OUT: assets/recipe.bin from a device FirmwareKit prepared. */
+/** MakeRecipe V4|V5 DEV NAND.pre NAND.post IPSW OUT: a recipe from a device FirmwareKit prepared. */
 public class MakeRecipe {
     static final int PS = 4096;
-    /** The old volume's B-trees, which the new ones are cut from. */
-    static final int[][] RANGES = { { 2052, 4098 }, { 24558, 27332 }, { 56262, 56660 } };
-    static byte[][] tree; static byte[] meta; static final HashMap<Long, Integer> mix = new HashMap<>(); static long litTotal;
+    static byte[] meta; static final HashMap<Long, Integer> mix = new HashMap<>(); static long litTotal; static final StringBuilder big2 = new StringBuilder();
     static long k16(byte[] b, int o) { long x = 0, y = 0; for (int i = 0; i < 8; i++) { x = x << 8 | b[o + i] & 255; y = y << 8 | b[o + 8 + i] & 255; } return x * 0x9E3779B97F4A7C15L ^ y; }
     static byte[] delta(byte[] d) throws IOException {
         List<int[]> ops = new ArrayList<>(); int lit = 0;
@@ -25,10 +23,10 @@ public class MakeRecipe {
     static boolean eq(byte[] a, int o, byte[] b) { for (int i = 0; i < PS; i++) if (a[o + i] != b[i]) return false; return true; }
     static void blob(DataOutputStream o, byte[] b) throws IOException { o.writeInt(b.length); o.write(b); }
     public static void main(String[] a) throws Exception {
-        String dev = a[0]; DataOutputStream o = new DataOutputStream(new GZIPOutputStream(new FileOutputStream(a[4])) {{ def.setLevel(9); }});
+        Ios ver = Ios.valueOf(a[0]); a = Arrays.copyOfRange(a, 1, a.length); String dev = a[0]; DataOutputStream o = new DataOutputStream(new GZIPOutputStream(new FileOutputStream(a[4])) {{ def.setLevel(9); }});
         // kboot
         byte[] src, dst = Files.readAllBytes(Paths.get(dev, "kboot.bin"));
-        try (ZipFile z = new ZipFile(a[3])) { src = Builder.bootSource(z); }
+        try (ZipFile z = new ZipFile(a[3])) { src = Builder.bootSource(z, ver); }
         int W = 32; HashMap<String, Integer> ix = new HashMap<>();
         for (int i = 0; i + W <= src.length; i += 16) ix.putIfAbsent(new String(src, i, W, "ISO-8859-1"), i);
         List<int[]> ops = new ArrayList<>(); int lit = 0, litBytes = 0;
@@ -56,9 +54,11 @@ public class MakeRecipe {
         int p2 = Integer.parseInt(new String(Files.readAllBytes(Paths.get(dev, "p2.txt"))).trim());
         for (String l : Files.readAllLines(Paths.get(dev, "written.txt"))) { int n = Integer.parseInt(l); want.add(new int[] { p2 + n, n, 1 }); }
         List<Object[]> runs = new ArrayList<>(); int[] c = new int[5]; long nz = 0; int lastSrc = -1;
-        tree = new byte[RANGES.length][]; { int t = 0; for (int[] g : RANGES) t += (g[1] - g[0]) * PS; meta = new byte[t]; t = 0; for (int[] g : RANGES) { rf.seek((long) g[0] * PS); rf.readFully(meta, t, (g[1] - g[0]) * PS); t += (g[1] - g[0]) * PS; } }
+        // sources.txt: the old volume's B-trees, which the new ones are cut from ("first count" in pages), and packed file pieces ("-1-byte packed size")
+        ByteArrayOutputStream sb = new ByteArrayOutputStream(); DataOutputStream so = new DataOutputStream(sb); List<String> sl = Files.readAllLines(Paths.get(dev, "sources.txt")); so.writeInt(sl.size());
+        for (String l : sl) for (String t : l.split(" ")) so.writeInt(Integer.parseInt(t));
+        o.write(sb.toByteArray()); meta = Builder.sources(new DataInputStream(new ByteArrayInputStream(sb.toByteArray())), rf);
         for (int i = 0; i + 16 <= meta.length; i += 2) mix.putIfAbsent(k16(meta, i), i);
-        o.writeInt(RANGES.length); for (int[] g : RANGES) { o.writeInt(g[0]); o.writeInt(g[1] - g[0]); }
         for (int[] w : want) {
             RandomAccessFile f = w[2] == 0 ? sf : df; f.seek((long) w[1] * PS); int g = f.read(d); if (g < PS) Arrays.fill(d, Math.max(g, 0), PS, (byte) 0);
             boolean zero = true; for (byte b : d) if (b != 0) { zero = false; break; }
@@ -71,7 +71,7 @@ public class MakeRecipe {
                 op = 4; int best = PS; if (lastSrc >= 0 && prev < rp) { rf.seek((long) prev * PS); rf.readFully(x); best = 0; for (int i = 0; i < PS; i++) if (d[i] != x[i]) best++; }
                 if (best < 1200) { op = 2; s = prev; } }
             if (op == 2) { rf.seek((long) s * PS); rf.readFully(x); l = new byte[PS]; for (int i = 0; i < PS; i++) { l[i] = (byte) (d[i] ^ x[i]); if (l[i] != 0) nz++; } }
-            if (op == 4) { l = delta(d); s = 0; }
+            if (op == 4) { long was = litTotal; l = delta(d); s = 0; if (litTotal - was > 200) big2.append(w[0] + " " + (litTotal - was) + "\n"); }
             lastSrc = op == 0 || op == 2 ? s : -1;
             c[op]++; Object[] r = runs.isEmpty() ? null : runs.get(runs.size() - 1);
             int[] q = r == null ? null : (int[]) r[0];
@@ -79,6 +79,7 @@ public class MakeRecipe {
             q[1]++; if (l != null) ((List<byte[]>) r[1]).add(l);
         }
         System.out.println("pages same/zero/xor/-/btree " + Arrays.toString(c) + " xor bytes " + nz + " btree literal " + litTotal + " runs " + runs.size());
+        Files.write(Paths.get(dev, "literal.txt"), big2.toString().getBytes());
         o.writeInt(want.size()); o.writeInt(runs.size());
         for (Object[] r : runs) { int[] q = (int[]) r[0]; o.writeInt(q[0]); o.writeInt(q[1]); o.writeByte(q[2]); o.writeInt(q[3]); for (byte[] l : (List<byte[]>) r[1]) o.write(l); }
         ByteArrayOutputStream e = new ByteArrayOutputStream(); int n = 0;

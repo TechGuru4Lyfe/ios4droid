@@ -210,7 +210,11 @@ final class Link {
                 DataInputStream in = new DataInputStream(new BufferedInputStream(k.getInputStream()));
                 for (;;) {
                     int n = 0;
-                    for (String l; !(l = line(in)).isEmpty(); ) if (l.toLowerCase(Locale.ROOT).startsWith("content-length:")) n = Integer.parseInt(l.substring(15).trim());
+                    boolean last = false;                      // iOS 5 waits for the end of the connection
+                    for (String l; !(l = line(in).toLowerCase(Locale.ROOT)).isEmpty(); ) {
+                        if (l.startsWith("content-length:")) n = Integer.parseInt(l.substring(15).trim());
+                        else if (l.startsWith("connection:")) last = l.contains("close");
+                    }
                     if (n < 0 || n > 1 << 20) return;
                     byte[] b = new byte[n];
                     in.readFully(b);
@@ -218,9 +222,10 @@ final class Link {
                     Location p = now;
                     byte[] a;
                     try { a = Als.answer(b, p != null, p == null ? 0 : p.getLatitude(), p == null ? 0 : p.getLongitude(), p == null ? 0 : p.getAccuracy()); } catch (RuntimeException e) { return; }
-                    k.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: " + a.length + "\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+                    k.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: " + a.length + (last ? "\r\nConnection: close" : "") + "\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
                     k.getOutputStream().write(a);
                     if (p != null) h.post(() -> { if (given == null) given = p; });
+                    if (last) return;
                 }
             } catch (IOException | InterruptedException | NumberFormatException e) { /* the connection ended */ }
         }

@@ -21,6 +21,8 @@ import java.nio.file.Files;
 public final class MainActivity extends Activity implements PhoneView.Keys, Link.Asker {
     private static final int PICK = 1, PICK_IPA = 2;
     private final Handler ui = new Handler(Looper.getMainLooper());
+    /** The version shown, or running. */
+    private Ios ios = Ios.V4;
     private File device, state, run;
     private FrameLayout root;
     private TextView status;
@@ -41,8 +43,6 @@ public final class MainActivity extends Activity implements PhoneView.Keys, Link
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
-        device = new File(getFilesDir(), "device");
-        state = new File(getFilesDir(), "state");
         run = new File(getCacheDir(), "run");
         root = new FrameLayout(this);
         root.setBackgroundColor(0xFF15110E);
@@ -55,7 +55,16 @@ public final class MainActivity extends Activity implements PhoneView.Keys, Link
         });
         setContentView(root);
         delete(new File(getCacheDir(), "work"));
+        String last = getPreferences(0).getString("ios", Ios.V4.name);
+        for (Ios v : Ios.values()) if (v.name.equals(last)) ios = v;
+        pick(ios);
         setup(null);
+    }
+    private void pick(Ios v) {
+        ios = v;
+        device = v.device(getFilesDir());
+        state = v.state(getFilesDir());
+        getPreferences(0).edit().putString("ios", v.name).apply();
     }
 
     static void delete(File f) {
@@ -64,7 +73,7 @@ public final class MainActivity extends Activity implements PhoneView.Keys, Link
         f.delete();
     }
     private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
-    private boolean ready() { return new File(device, "ready").exists(); }
+    private boolean ready() { return ios.ready(getFilesDir()); }
     private Button button(int text, View.OnClickListener l) {
         Button b = new Button(this);
         b.setText(text);
@@ -73,7 +82,7 @@ public final class MainActivity extends Activity implements PhoneView.Keys, Link
         return b;
     }
     private void ask(int text, int yes, Runnable r) {
-        new AlertDialog.Builder(this).setMessage(text).setPositiveButton(yes, (d, w) -> r.run()).setNegativeButton(R.string.cancel, null).show();
+        new AlertDialog.Builder(this).setMessage(getString(text, ios.name)).setPositiveButton(yes, (d, w) -> r.run()).setNegativeButton(R.string.cancel, null).show();
     }
 
     // ---- setup
@@ -91,11 +100,19 @@ public final class MainActivity extends Activity implements PhoneView.Keys, Link
         t.setTextColor(0xFFE8B48C);
         t.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
         c.addView(t);
+        LinearLayout both = new LinearLayout(this);
+        both.setPadding(0, dp(18), 0, 0);
+        for (Ios v : Ios.values()) {
+            LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(0, -2, 1);
+            l.setMargins(v == Ios.V4 ? 0 : dp(6), 0, v == Ios.V4 ? dp(6) : 0, 0);
+            both.addView(version(v), l);
+        }
+        c.addView(both, new LinearLayout.LayoutParams(-1, -2));
         status = new TextView(this);
         status.setTextColor(0xFFD8CFC7);
         status.setTextSize(15);
         status.setPadding(0, dp(18), 0, dp(18));
-        status.setText(message != null ? message : getString(ready() ? R.string.ready : R.string.intro));
+        status.setText(message != null ? message : ready() ? getString(R.string.ready, ios.name) + (ios == Ios.V5 && !state.exists() ? "\n\n" + getString(R.string.first5) : "") : getString(ios == Ios.V4 ? R.string.intro : R.string.intro5));
         c.addView(status, new LinearLayout.LayoutParams(-1, -2));
         bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         bar.setVisibility(View.GONE);
@@ -118,6 +135,34 @@ public final class MainActivity extends Activity implements PhoneView.Keys, Link
         root.addView(s);
     }
 
+    /** One of the two tiles that say which iOS the buttons below are about. */
+    private View version(Ios v) {
+        boolean on = v == ios;
+        LinearLayout t = new LinearLayout(this);
+        t.setOrientation(LinearLayout.VERTICAL);
+        t.setPadding(dp(14), dp(12), dp(14), dp(12));
+        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+        g.setCornerRadius(dp(12));
+        g.setColor(on ? 0xFF3A2A20 : 0xFF1E1915);
+        g.setStroke(dp(on ? 2 : 1), on ? 0xFFE8B48C : 0xFF4A4038);
+        t.setBackground(g);
+        TextView name = new TextView(this), sub = new TextView(this);
+        name.setText(getString(R.string.version, v.name));
+        name.setTextSize(20);
+        name.setTextColor(on ? 0xFFF6E3D4 : 0xFFB8ACA2);
+        sub.setText(v.ready(getFilesDir()) ? R.string.version_ready : R.string.version_none);
+        sub.setTextSize(13);
+        sub.setTextColor(0xFFA89A8E);
+        t.addView(name);
+        t.addView(sub);
+        t.setSelected(on);
+        t.setClickable(true);
+        t.setFocusable(true);
+        t.setContentDescription(name.getText() + ", " + sub.getText());
+        t.setOnClickListener(x -> { if (!busy && v != ios) { report = null; pick(v); setup(null); } });
+        return t;
+    }
+
     private void choose() {
         startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), PICK);
     }
@@ -126,40 +171,53 @@ public final class MainActivity extends Activity implements PhoneView.Keys, Link
         if (request == PICK && result == RESULT_OK && data != null && data.getData() != null && !busy) prepare(data.getData());
     }
 
-    private void prepare(Uri ipsw) {
-        if (getFilesDir().getUsableSpace() < 4000L << 20) { status.setText(R.string.space); return; }
-        busy = true;
+    private void working() {
         main.setEnabled(false);
         bar.setVisibility(View.VISIBLE);
         bar.setIndeterminate(true);
         status.setText(R.string.copying);
+    }
+    private void prepare(Uri ipsw) {
+        if (getFilesDir().getUsableSpace() < 4000L << 20) { status.setText(R.string.space); return; }
+        busy = true;
+        working();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         new Thread(() -> {
             File work = new File(getCacheDir(), "work");
             String error = null;
+            boolean mine = false;
             try {
-                delete(device);
                 work.mkdirs();
                 File copy = new File(work, "fw.ipsw");
                 try (InputStream in = getContentResolver().openInputStream(ipsw)) {
                     if (in == null) throw new IOException("cannot open it");
                     Files.copy(in, copy.toPath());
                 }
-                try (InputStream recipe = getAssets().open("recipe.bin")) {
-                    Builder.build(copy, recipe, device, work, n -> ui.post(() -> {
+                Ios v = Builder.which(copy);
+                if (v == null) throw new Builder.BadIpsw("iPhone3,1 8A293 / 9A334");
+                if (v != ios) {                                // the other version's file: that one, then
+                    if (v.ready(getFilesDir())) throw new Builder.BadIpsw("iOS " + v.name);
+                    java.util.concurrent.CountDownLatch l = new java.util.concurrent.CountDownLatch(1);
+                    ui.post(() -> { pick(v); if (!isDestroyed()) { setup(null); working(); } l.countDown(); });
+                    l.await();
+                }
+                mine = true;
+                delete(device);
+                try (InputStream recipe = getAssets().open(v.recipe)) {
+                    Builder.build(copy, v, recipe, device, work, n -> ui.post(() -> {
                         bar.setIndeterminate(false);
                         bar.setProgress(n);
-                        status.setText(getString(R.string.preparing, n));
+                        status.setText(getString(R.string.preparing, n, v.name));
                     }));
                 }
                 delete(state);
             } catch (Builder.BadIpsw | java.util.zip.ZipException e) {
-                error = getString(R.string.bad, String.valueOf(e.getMessage()));
-            } catch (IOException | RuntimeException | OutOfMemoryError e) {
+                error = getString(R.string.bad, ios.name, ios.build, String.valueOf(e.getMessage()));
+            } catch (IOException | InterruptedException | RuntimeException | OutOfMemoryError e) {
                 error = getString(R.string.failed, String.valueOf(e.getMessage()));
             }
             delete(work);
-            if (error != null) delete(device);
+            if (error != null && mine) delete(device);
             String m = error;
             ui.post(() -> { busy = false; getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); if (!isDestroyed()) setup(m); });
         }, "prepare").start();
@@ -192,11 +250,11 @@ public final class MainActivity extends Activity implements PhoneView.Keys, Link
             maps.mkdirs();
             try (InputStream in = getAssets().open("keymaps/en-us")) { Files.copy(in, new File(maps, "en-us").toPath()); }
             boolean hand = false;
-            try { hand = Builder.agent(device, asset("guest/agent")); } catch (IOException | java.security.GeneralSecurityException e) { /* without apps and jailbreak */ }
+            try { hand = Builder.agent(device, ios, asset("guest/agent")); } catch (IOException | java.security.GeneralSecurityException e) { /* without apps and jailbreak */ }
             dns(new File(run, "resolv.conf"));
             String audio = "driver=none";
             boolean linked = false;
-            if (!safe) try { Link.prepare(run); Builder.locationServer(device); linked = true; } catch (android.system.ErrnoException | IOException e) { /* without the phone's hardware */ }
+            if (!safe) try { Link.prepare(run); if (ios == Ios.V4) Builder.locationServer(device); linked = true; } catch (android.system.ErrnoException | IOException e) { /* without the phone's hardware */ }
             Intent battery = Link.battery(this);
             String power = ",battery-level=" + Link.level(battery) + ",usb-brick=on,usb-charger=on,usb-cable=" + (Link.plugged(battery) ? "on" : "off");
             if (!safe) try { Os.mkfifo(pipe.getPath(), 0600); audio = "driver=wav,path=" + pipe; } catch (android.system.ErrnoException e) { /* silent */ }
@@ -205,7 +263,7 @@ public final class MainActivity extends Activity implements PhoneView.Keys, Link
                 "-accel", safe ? "tcg,thread=single,tb-size=256" : "tcg,tb-size=256",
                 "-M", "iPhone-4,kboot=" + d + "/kboot.bin,nor-rw=" + nor + ",nand=" + d + "/nand,nand-overlay=" + ov + ",die-id=0xf2463b86:0x5ae52661" + power + (safe ? ",wifi=off" : ",baseband=on" + (linked ? ",camera=on" : "")));
             if (!safe) java.util.Collections.addAll(args, "-global", "ios-baseband.imei=000000001384098", "-global", "ios-baseband.nitz=on",
-                "-global", "ios-baseband.mcc-mnc=24608", "-global", "ios-baseband.imsi=246080000000001",     // a network in a country, or iOS calls its data roaming
+                "-global", "ios-baseband.mcc-mnc=" + ios.mccMnc, "-global", "ios-baseband.imsi=" + ios.imsi,     // a network in a country, or iOS calls its data roaming
                 "-netdev", "user,id=wifi0,lan=off" + (linked ? ",guestfwd=tcp:10.0.2.100:8080-unix-connect:" + run + "/loc" : ""),
                 "-netdev", "user,id=cell0,lan=off" + (linked ? ",guestfwd=tcp:10.0.2.100:8080-unix-connect:" + run + "/loc" : ""));
             java.util.Collections.addAll(args,
@@ -322,7 +380,7 @@ public final class MainActivity extends Activity implements PhoneView.Keys, Link
             } catch (InterruptedException e) { how = "?"; }
             String q = tail(new File(run, "qemu.log"), 3000), iOS = tail(new File(run, "serial.log"), 3500);
             boolean fine = mine || q.contains("NAND synced");     // stopped here, or iOS powered itself off
-            String h = how, t = fine ? null : "iOS4Droid 0.3.0" + (calm ? " (safe)" : "") + "\n" + Build.MODEL + ", Android " + Build.VERSION.RELEASE + ", " + Build.DISPLAY
+            String h = how, t = fine ? null : "iOS4Droid 0.4.0, iOS " + ios.name + (calm ? " (safe)" : "") + "\n" + Build.MODEL + ", Android " + Build.VERSION.RELEASE + ", " + Build.DISPLAY
                 + "\n" + how + " after " + ran + " s\n\n== emulator\n" + q + "\n\n== system\n" + crash() + "\n\n== iOS\n" + iOS;
             ui.post(() -> { if (isDestroyed()) return; report = t; setup(fine ? null : getString(R.string.ended, h + ", " + ran + " s")); });
         }, "ended").start();
@@ -384,7 +442,7 @@ public final class MainActivity extends Activity implements PhoneView.Keys, Link
         new Thread(() -> {
             String say;
             try { g.wait(180); say = w.run(g, n -> ui.post(() -> { b.setIndeterminate(false); b.setProgress(n); })); }
-            catch (Ipa.Bad e) { say = getString(e.p == Ipa.Problem.ENCRYPTED ? R.string.ipa_encrypted : e.p == Ipa.Problem.ARCH ? R.string.ipa_arch : e.p == Ipa.Problem.NEWER ? R.string.ipa_newer : R.string.ipa_bad, e.detail); }
+            catch (Ipa.Bad e) { say = getString(e.p == Ipa.Problem.ENCRYPTED ? R.string.ipa_encrypted : e.p == Ipa.Problem.ARCH ? R.string.ipa_arch : e.p == Ipa.Problem.NEWER ? R.string.ipa_newer : R.string.ipa_bad, e.detail, ios.name); }
             catch (Guest.Refused e) { say = getString(R.string.ipa_refused, e.getMessage()); }
             catch (IOException | RuntimeException e) { say = getString(R.string.work_failed, String.valueOf(e.getMessage())); }
             String m = say;
@@ -396,7 +454,7 @@ public final class MainActivity extends Activity implements PhoneView.Keys, Link
             File f = new File(getCacheDir(), "app.ipa");
             try {
                 try (InputStream in = getContentResolver().openInputStream(u)) { if (in == null) throw new IOException("cannot open it"); Files.copy(in, f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING); }
-                Ipa a = Ipa.check(f);
+                Ipa a = Ipa.check(f, ios);
                 g.install(f, asset("guest/install"), p);
                 return getString(R.string.ipa_done, a.name);
             } finally { f.delete(); }

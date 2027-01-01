@@ -2,18 +2,18 @@
 <resources>
     <string name="app_name">iOS4Droid</string>
     <string name="intro">Runs iOS 4.0 (8A293), the first public iOS 4, from your own firmware file.\n\nChoose iPhone3,1_4.0_8A293_Restore.ipsw. The app contains no Apple files.\n\nSetup needs about 4 GB free, then keeps about 1.5 GB.</string>
-    <string name="ready">iOS 4.0 is ready. What you change is kept.\n\nPress Back while it runs for the log or to stop. Hold the power key on the right edge to switch off properly.</string>
+    <string name="ready">iOS %1$s is ready. What you change is kept.\n\nPress Back while it runs for apps, the jailbreak, the log or to stop. Hold the power key on the right edge to switch off properly.</string>
     <string name="choose">Choose the IPSW</string>
     <string name="start">Switch on</string>
     <string name="reset">Factory reset</string>
-    <string name="reset_ask">Erase everything you changed in iOS and start fresh?</string>
+    <string name="reset_ask">Erase everything you changed in iOS %1$s and start fresh?</string>
     <string name="remove">Remove the device</string>
-    <string name="remove_ask">Delete iOS 4.0 from this app? You will need the IPSW again.</string>
+    <string name="remove_ask">Delete iOS %1$s from this app? You will need its IPSW again.</string>
     <string name="cancel">Cancel</string>
     <string name="copying">Copying the file…</string>
-    <string name="preparing">Preparing iOS 4.0… %1$d%%</string>
+    <string name="preparing">Preparing iOS %2$s… %1$d%%</string>
     <string name="space">Not enough space: free about 4 GB and try again.</string>
-    <string name="bad">This is not the expected file (iPhone 4, iOS 4.0, 8A293), or it is damaged: %1$s</string>
+    <string name="bad">This is not the expected file (iPhone 4, iOS %1$s, %2$s), or it is damaged: %3$s</string>
     <string name="failed">Setup failed: %1$s</string>
     <string name="ended">The emulator stopped: %1$s</string>
     <string name="booting">Starting, this can take a minute or two</string>
@@ -34,8 +34,13 @@
     <string name="ipa_bad">This is not an iPhone app (.ipa), or it is damaged.%1$s</string>
     <string name="ipa_encrypted">This app is a copy-protected App Store download, which only runs on devices of the Apple ID that got it. Use an unprotected build, such as one you made yourself.%1$s</string>
     <string name="ipa_arch">This app has no 32-bit version for the iPhone 4.%1$s</string>
-    <string name="ipa_newer">This app needs iOS %1$s or later. This is iOS 4.0.</string>
+    <string name="ipa_newer">This app needs iOS %1$s or later. This is iOS %2$s.</string>
     <string name="ipa_refused">iOS refused the app: %1$s</string>
     <string name="work_failed">It didn\'t work: %1$s</string>
     <string name="no_hand">The app can\'t reach into this iOS. Stop the emulator and switch it on again. If that doesn\'t help, remove the device and set it up again.</string>
+    <string name="version">iOS %1$s</string>
+    <string name="version_ready">Ready</string>
+    <string name="version_none">Not set up</string>
+    <string name="intro5">Runs iOS 5.0 (9A334), the first iOS with Notification Center, from your own firmware file.\n\nChoose iPhone3,1_5.0_9A334_Restore.ipsw. The app contains no Apple files. Your iOS 4.0 stays as it is.\n\nSetup needs about 4 GB free, then keeps about 1.5 GB.</string>
+    <string name="first5">The first time, iOS 5\'s own setup asks for your language, Wi-Fi and Apple\'s terms. Choose Set Up as New iPhone and skip the Apple ID.</string>
 </resources>

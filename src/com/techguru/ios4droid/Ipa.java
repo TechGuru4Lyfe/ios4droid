@@ -7,13 +7,13 @@ import java.util.*;
 import java.util.regex.*;
 import java.util.zip.*;
 
-/** What an .ipa holds, and whether iOS 4.0 on an iPhone 4 can run it. */
+/** What an .ipa holds, and whether this iOS on an iPhone 4 can run it. */
 final class Ipa {
     enum Problem { NOT_IPA, ENCRYPTED, ARCH, NEWER }
     static final class Bad extends IOException { final Problem p; final String detail; Bad(Problem p, String d) { super(p + " " + d); this.p = p; detail = d; } }
     String name, id, needs;
 
-    static Ipa check(File f) throws IOException {
+    static Ipa check(File f, Ios v) throws IOException {
         Ipa a = new Ipa();
         try (ZipFile z = new ZipFile(f)) {
             ZipEntry info = null;
@@ -28,15 +28,16 @@ final class Ipa {
             ZipEntry exe = z.getEntry(dir + p.getOrDefault("CFBundleExecutable", app));
             if (exe == null) throw new Bad(Problem.NOT_IPA, "");
             try { macho(all(z, exe, 256 << 20)); } catch (BufferUnderflowException | IndexOutOfBoundsException | IllegalArgumentException e) { throw new Bad(Problem.NOT_IPA, ""); }
-            if (newer(a.needs)) throw new Bad(Problem.NEWER, a.needs);
+            if (newer(a.needs, v.name)) throw new Bad(Problem.NEWER, a.needs);
             return a;
         } catch (ZipException e) { throw new Bad(Problem.NOT_IPA, ""); }
     }
-    private static boolean newer(String v) {
+    private static boolean newer(String v, String has) {
         Matcher m = Pattern.compile("(\\d{1,4})(?:\\.(\\d{1,4}))?(?:\\.(\\d{1,4}))?.*").matcher(v);
         if (!m.matches()) return false;
         int a = Integer.parseInt(m.group(1)), b = m.group(2) == null ? 0 : Integer.parseInt(m.group(2)), c = m.group(3) == null ? 0 : Integer.parseInt(m.group(3));
-        return a > 4 || a == 4 && (b > 0 || c > 0);
+        int h = Integer.parseInt(has.substring(0, has.indexOf('.'))), l = Integer.parseInt(has.substring(has.indexOf('.') + 1));
+        return a > h || a == h && (b > l || b == l && c > 0);
     }
     private static byte[] all(ZipFile z, ZipEntry e, int max) throws IOException {
         if (e.getSize() > max) throw new Bad(Problem.NOT_IPA, "");

@@ -111,7 +111,7 @@ final class Guest {
 
     // ---- jailbreak
 
-    /** gala's Cydia bootstrap for exactly this firmware (iPhone3,1 8A293), at a fixed revision. */
+    /** gala's Cydia bootstrap, made for iPhone3,1 8A293 and working on 9A334 too, at a fixed revision. */
     static final String CYDIA = "https://raw.githubusercontent.com/codyd51/gala/bb99fd7777727c7ae4368435d6caeccbaa2ac377/assets/Cydia.tar";
     static final String CYDIA_SHA256 = "e51e57062c55bf81e16648abe6702fe1615683426f520502c3ff142264d1d53d";
 

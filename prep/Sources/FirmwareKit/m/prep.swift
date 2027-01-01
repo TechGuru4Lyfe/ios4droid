@@ -69,11 +69,25 @@ public enum Prep {
             try rewrite(v, D + "com.apple.BTServer.plist") { $0["Disabled"] = true }
             let r = try Activation.run(on: v, "usr/libexec/lockdownd")
             p("lockdownd: \(r.patch?.strategy ?? "-") @\(r.patch?.offset ?? -1)")
-            try HFSPlusWriter.edit(data, date: newest) { dv in try copyTree(v, "private/var", to: dv, "", &own) }
+            // 5.0 on, whose system files are compressed on the volume: the app's agent in a plain file of fixed size, which it
+            // can replace in place (4.0's is put in by the app)
+            if a.count > 5 {
+                var g = try Data(contentsOf: URL(fileURLWithPath: a[5])); g.append(Data(repeating: 0, count: 65536 - g.count))
+                try v.put(g, at: "usr/libexec/CrashHousekeeping", mode: 0o755)
+            }
+            try HFSPlusWriter.edit(data, date: newest) { dv in
+                try copyTree(v, "private/var", to: dv, "", &own)
+                if a.count > 5 {       // locationd asks the app, not Apple
+                    let d: [String: Any] = ["AppleLocationServer": "http://10.0.2.100:8080/clls/wloc", "AppleLocationServerRequiresCert": false]
+                    try dv.put(PropertyListSerialization.data(fromPropertyList: d, format: .xml, options: 0), at: "mobile/Library/Preferences/com.apple.locationd.plist")
+                    own.append(("mobile/Library/Preferences/com.apple.locationd.plist", 501, 501))
+                }
+            }
         }
         let sv = try HFSPlusVolume(system, writable: true); _ = try sv.normalize(after: newest, to: newest)
         let dv = try HFSPlusVolume(data, writable: true)
         for (path, u, g) in own { _ = try dv.setOwner([path], uid: u, gid: g) }
+        if a.count > 5 { try dv.setContentProtection() }     // as a restore formats it; 5.0's locationd and installd need it
         _ = try dv.normalize(after: newest, to: newest, uuid: Array([UInt8](SHA256.hash(data: Data("k48 data volume \(seed)".utf8))).prefix(8)))
         p("volumes: \(own.count) items in /private/var")
         let wh = try DeviceTree(Data(contentsOf: f("DeviceTree.bin"))).props.values.contains { $0["metadata-whitening"] != nil }
@@ -88,7 +102,7 @@ public enum Prep {
             // read side goes through a writer on a private copy of the ramdisk
             let tmp = out.appendingPathComponent("rd-src.dmg"); try? fm.removeItem(at: tmp); try fm.copyItem(at: f("UpdateRamDisk.bin"), to: tmp)
             try HFSPlusWriter.edit(rd, date: newest) { w in
-                for i in try src.paths().filter({ !$0.path.isEmpty }).sorted(by: { $0.path.split(separator: "/").count < $1.path.split(separator: "/").count }) {
+                for i in try src.paths().filter({ !$0.path.isEmpty && !junkNames.contains(String($0.path.split(separator: "/")[0])) }).sorted(by: { $0.path.split(separator: "/").count < $1.path.split(separator: "/").count }) {
                     o2.append((i.path, i.record.uid, i.record.gid))
                     if i.record.isSymlink { try w.makeSymlink(i.path, to: String(decoding: src.contents(i.record), as: UTF8.self)); continue }
                     if i.record.kind == .folder { try w.makeDirectory(i.path) } else { try w.put(Data(src.contents(i.record)), at: i.path) }

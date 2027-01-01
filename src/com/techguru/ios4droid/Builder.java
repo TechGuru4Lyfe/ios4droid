@@ -13,8 +13,8 @@ import javax.crypto.Mac;
 import javax.crypto.spec.*;
 
 /**
- * Turns the user's own iPhone3,1_4.0_8A293_Restore.ipsw into the files the emulator boots. Everything of Apple's comes
- * out of that IPSW; assets/recipe.bin only says which blocks go where and what changes in them.
+ * Turns the user's own IPSW (Ios says which) into the files the emulator boots. Everything of Apple's comes
+ * out of that IPSW; the version's recipe in assets only says which blocks go where and what changes in them.
  * The NAND layout follows FirmwareKit's K48NAND (LightTouchMac, GPL-2.0-or-later).
  */
 public final class Builder {
@@ -22,12 +22,7 @@ public final class Builder {
     public static final class BadIpsw extends IOException { BadIpsw(String m) { super(m); } }
     static final int PS = 4096, REC = PS + 128, PAGES = 128, BLOCKS = 4096, CS = 8, BANKS = 16, SUB = PAGES * BANKS;
 
-    // Published firmware keys for this build (theapplewiki.com, 8A293 iPhone3,1).
-    static final String ROOT = "018-6303-385.dmg", ROOT_KEY = "8b2915719d9f90ba5521faad1eadbb3d942991bd55e5a0709f26e9db3931517e054afa50";
     static final String FLASH = "Firmware/all_flash/all_flash.n90ap.production/";
-    static final String[] KERNEL = { "kernelcache.release.n90", "8e4c493706b43f9fd92021126bebfeda", "f241daee7e32a7caf99d55fa0ab17e41501d03d69fe2e02b57688d0b1781e659" };
-    static final String[] TREE = { FLASH + "DeviceTree.n90ap.img3", "3fbb3880298f43dfb7d1bd258b58163d", "713f68ac63cc25ab91d8d1eab951b2d32dd3e7a4be3a9cab13f2d71c7017225e" };
-    static final String[] LOGO = { FLASH + "applelogo-640x960.s5l8930x.img3", "eab39b46e705b57f820beeea28ea051e", "0feb8e5306e2a529e4f7b39e24fc49e90669c15c218d29c55ac734f7516c5519" };
 
     static byte[] hex(String s) {
         byte[] b = new byte[s.length() / 2];
@@ -44,25 +39,33 @@ public final class Builder {
 
     // ---- IPSW parts
 
+    /** Which iOS the file is, or null for none the app runs. */
+    static Ios which(File ipsw) throws IOException {
+        try (ZipFile z = new ZipFile(ipsw)) {
+            String s = new String(member(z, "Restore.plist"), StandardCharsets.UTF_8);
+            if (s.contains("iPhone3,1")) for (Ios v : Ios.values()) if (s.contains(">" + v.build + "<")) return v;
+            return null;
+        }
+    }
     static byte[] member(ZipFile z, String n) throws IOException {
         ZipEntry e = z.getEntry(n);
         if (e == null) throw new BadIpsw("no " + n);
         try (InputStream in = z.getInputStream(e)) { return all(in); }
     }
-    static byte[] img3(ZipFile z, String[] k) throws IOException, GeneralSecurityException {
-        byte[] d = member(z, k[0]);
+    static byte[] img3(ZipFile z, String name, String[] k) throws IOException, GeneralSecurityException {
+        byte[] d = member(z, name);
         ByteBuffer b = le(d);
         for (int at = 20; at + 12 <= d.length; ) {
             int magic = b.getInt(at), total = b.getInt(at + 4), len = b.getInt(at + 8);
             if (magic == 0x44415441) {                       // DATA
                 Cipher c = Cipher.getInstance("AES/CBC/NoPadding");
-                c.init(Cipher.DECRYPT_MODE, new SecretKeySpec(hex(k[2]), "AES"), new IvParameterSpec(hex(k[1])));
+                c.init(Cipher.DECRYPT_MODE, new SecretKeySpec(hex(k[1]), "AES"), new IvParameterSpec(hex(k[0])));
                 return Arrays.copyOf(c.doFinal(d, at + 12, (len + 15) & ~15), len);
             }
             if (total < 12) break;
             at += total;
         }
-        throw new BadIpsw(k[0]);
+        throw new BadIpsw(name);
     }
     static byte[] lzss(byte[] s, int at, int end, int size, int fill) {
         byte[] ring = new byte[4096], out = new byte[size];
@@ -101,8 +104,8 @@ public final class Builder {
         }
         return o;
     }
-    static byte[] bootSource(ZipFile z) throws IOException, GeneralSecurityException {
-        byte[] k = kernel(img3(z, KERNEL)), t = img3(z, TREE), l = logo(img3(z, LOGO));
+    static byte[] bootSource(ZipFile z, Ios v) throws IOException, GeneralSecurityException {
+        byte[] k = kernel(img3(z, "kernelcache.release.n90", v.kernel)), t = img3(z, FLASH + "DeviceTree.n90ap.img3", v.tree), l = logo(img3(z, FLASH + "applelogo-640x960.s5l8930x.img3", v.logo));
         byte[] o = Arrays.copyOf(k, k.length + t.length + l.length);
         System.arraycopy(t, 0, o, k.length, t.length);
         System.arraycopy(l, 0, o, k.length + t.length, l.length);
@@ -110,10 +113,10 @@ public final class Builder {
     }
 
     /** encrcdsa: AES-128-CBC per 4 KiB chunk, its IV the HMAC-SHA1 of the chunk's number. */
-    static void decryptRoot(ZipFile z, File out, Progress p) throws IOException, GeneralSecurityException {
-        ZipEntry e = z.getEntry(ROOT);
-        if (e == null) throw new BadIpsw("no " + ROOT);
-        byte[] key = hex(ROOT_KEY);
+    static void decryptRoot(ZipFile z, Ios v, File out, Progress p) throws IOException, GeneralSecurityException {
+        ZipEntry e = z.getEntry(v.root);
+        if (e == null) throw new BadIpsw("no " + v.root);
+        byte[] key = hex(v.rootKey);
         Mac mac = Mac.getInstance("HmacSHA1");
         mac.init(new SecretKeySpec(key, 16, 20, "HmacSHA1"));
         SecretKeySpec aes = new SecretKeySpec(key, 0, 16, "AES");
@@ -122,16 +125,16 @@ public final class Builder {
             byte[] h = new byte[256];
             in.readFully(h);
             ByteBuffer b = ByteBuffer.wrap(h);
-            if (!new String(h, 0, 8, StandardCharsets.ISO_8859_1).equals("encrcdsa")) throw new BadIpsw(ROOT);
+            if (!new String(h, 0, 8, StandardCharsets.ISO_8859_1).equals("encrcdsa")) throw new BadIpsw(v.root);
             int bs = b.getInt(52);
             long left = b.getLong(56), size = left, skip = b.getLong(64) - 256;
-            if (bs != 4096 || skip < 0) throw new BadIpsw(ROOT);
+            if (bs != 4096 || skip < 0) throw new BadIpsw(v.root);
             while (skip > 0) skip -= in.skipBytes((int) Math.min(skip, 1 << 20));
             byte[] c = new byte[bs], n = new byte[4];
             for (int i = 0; left > 0; i++) {
                 int got = 0;
                 for (int r; got < bs && (r = in.read(c, got, bs - got)) > 0; ) got += r;
-                if (got == 0) throw new BadIpsw(ROOT + " is short");
+                if (got == 0) throw new BadIpsw(v.root + " is short");
                 ByteBuffer.wrap(n).putInt(i);
                 Cipher a = Cipher.getInstance("AES/CBC/NoPadding");
                 a.init(Cipher.DECRYPT_MODE, aes, new IvParameterSpec(mac.doFinal(n), 0, 16));
@@ -307,8 +310,9 @@ public final class Builder {
         special(s, 0, TOP - 4, "NANDDRIVERSIGN", 0, new int[8], p);
     }
 
-    /** iOS's location service asks this address instead of Apple's (gone since): the app answers there (Link.Places). Same
-     *  length, in the volume's locationd; the store keeps every byte inverted. Done once; older devices get it too. */
+    /** iOS 4.0's location service asks this address instead of Apple's (gone since): the app answers there (Link.Places). Same
+     *  length, in the volume's locationd; the store keeps every byte inverted. Done once; older devices get it too.
+     *  iOS 5.0's takes it from a preference, which its recipe sets. */
     static void locationServer(File device) throws IOException {
         byte[] old = "https://iphone-services.apple.com/clls/wloc".getBytes(StandardCharsets.US_ASCII), own = "http://10.0.2.100:8080/xxxxxxxxxx/clls/wloc".getBytes(StandardCharsets.US_ASCII), now = new byte[old.length];
         try (RandomAccessFile f = new RandomAccessFile(new File(device, "nand/bus0-ce2.pages"), "rw")) {
@@ -319,43 +323,49 @@ public final class Builder {
         }
     }
 
+    /** Where CrashHousekeeping's pages are in each version's store: the chip's file and the byte there. */
     private static final String[] AGENT_FILE = { "bus1-ce3", "bus0-ce0", "bus1-ce3", "bus0-ce0", "bus0-ce1" };
     private static final long[] AGENT_AT = { 84741888, 85282560, 85282560, 84746112, 84746112 };
     private static final String[] AGENT_OLD = { "23c5fc8c2553a682", "c7bd46e69ed02fc9", "68e774407df9efe3", "45b59c01f42b2838", "ab0fe4d764fe9e27" };
+    private static final int AGENT5_PAGES = 16;                 // iOS 5's recipe already has the agent, in a file this long
+    private static String agentFile(Ios v, int i) { int c = (i + 1) % CS; return v == Ios.V4 ? AGENT_FILE[i] : "bus" + c / 4 + "-ce" + c % 4; }
+    private static long agentAt(Ios v, int i) { return v == Ios.V4 ? AGENT_AT[i] : i < 7 ? 55870848 : i < 15 ? 55334400 : 55875072; }
     /** Puts the app's hand inside iOS (guest/agent.c) where CrashHousekeeping lies, which only tidies crash logs and which
      *  iOS starts as root. Older devices get it too, newer ones of it replace it. False where neither is found. */
-    static boolean agent(File device, byte[] agent) throws IOException, GeneralSecurityException {
-        if (agent.length > 17488) throw new IOException("agent");
+    static boolean agent(File device, Ios v, byte[] agent) throws IOException, GeneralSecurityException {
+        int pages = v == Ios.V4 ? AGENT_FILE.length : AGENT5_PAGES;
+        if (agent.length > (v == Ios.V4 ? 17488 : pages * PS)) throw new IOException("agent");
         byte[] mark = "iOS4Droid guest".getBytes(StandardCharsets.US_ASCII);
-        byte[][] now = new byte[5][PS];
-        RandomAccessFile[] f = new RandomAccessFile[5];
+        byte[][] now = new byte[pages][PS];
+        RandomAccessFile[] f = new RandomAccessFile[pages];
         try {
-            boolean ours = false, apples = true;
-            for (int i = 0; i < 5; i++) {
-                f[i] = new RandomAccessFile(new File(device, "nand/" + AGENT_FILE[i] + ".pages"), "rw");
-                f[i].seek(AGENT_AT[i]);
+            boolean ours = false, apples = v == Ios.V4;
+            for (int i = 0; i < pages; i++) {
+                f[i] = new RandomAccessFile(new File(device, "nand/" + agentFile(v, i) + ".pages"), "rw");
+                f[i].seek(agentAt(v, i));
                 f[i].readFully(now[i]);
                 for (int k = 0; k < PS; k++) now[i][k] = (byte) ~now[i][k];
-                StringBuilder h = new StringBuilder();
-                for (byte x : java.security.MessageDigest.getInstance("SHA-256").digest(now[i])) h.append(String.format("%02x", x));
-                apples &= h.toString().startsWith(AGENT_OLD[i]);
                 if (i == 0) ours = Arrays.equals(Arrays.copyOfRange(now[0], 0x7f0, 0x7ff), mark);
+                if (!apples) continue;
+                StringBuilder h = new StringBuilder();
+                for (byte x : MessageDigest.getInstance("SHA-256").digest(now[i])) h.append(String.format("%02x", x));
+                apples = h.toString().startsWith(AGENT_OLD[i]);
             }
             if (!ours && !apples) return false;
-            for (int i = 4; i >= 0; i--) {
+            for (int i = pages - 1; i >= 0; i--) {
                 byte[] p = new byte[PS];
                 int n = Math.min(PS, agent.length - i * PS);
                 if (n > 0) System.arraycopy(agent, i * PS, p, 0, n);
                 if (Arrays.equals(p, now[i])) continue;
                 for (int k = 0; k < PS; k++) p[k] = (byte) ~p[k];
-                f[i].seek(AGENT_AT[i]);
+                f[i].seek(agentAt(v, i));
                 f[i].write(p);
             }
             return true;
         } finally { for (RandomAccessFile x : f) if (x != null) x.close(); }
     }
 
-    // ---- recipe.bin (gzip): written by tools/MakeRecipe
+    // ---- a recipe (gzip): written by tools/MakeRecipe
 
     static byte[] blob(DataInputStream in) throws IOException { byte[] b = new byte[in.readInt()]; in.readFully(b); return b; }
 
@@ -379,14 +389,39 @@ public final class Builder {
         if (op == 2) { byte[] x = new byte[PS]; r.readFully(x); for (int i = 0; i < PS; i++) d[i] ^= x[i]; }
     }
 
-    public static void build(File ipsw, InputStream recipe, File device, File work, Progress p) throws IOException {
+    /** What op 4 cuts its pieces from: stretches of the volume (first page, pages), and, from iOS 5 on, the packed pieces of
+     *  files it keeps compressed (-1 - first byte, packed size, size). */
+    static byte[] sources(DataInputStream r, RandomAccessFile root) throws IOException {
+        int[][] g = new int[r.readInt()][];
+        int size = 0, k = 0;
+        for (int i = 0; i < g.length; i++) {
+            g[i] = new int[] { r.readInt(), r.readInt(), 0 };
+            size += g[i][2] = g[i][0] < 0 ? r.readInt() : g[i][1] * PS;
+        }
+        byte[] o = new byte[size];
+        Inflater z = new Inflater();
+        for (int[] x : g) {
+            if (x[0] >= 0) { root.seek((long) x[0] * PS); root.readFully(o, k, x[2]); }
+            else {
+                z.reset();
+                z.setInput(at(root, -1L - x[0], x[1]));
+                try { for (int n = 0, q; n < x[2]; n += q) if ((q = z.inflate(o, k + n, x[2] - n)) == 0) throw new IOException("recipe"); }
+                catch (DataFormatException e) { throw new IOException(e); }
+            }
+            k += x[2];
+        }
+        z.end();
+        return o;
+    }
+
+    public static void build(File ipsw, Ios v, InputStream recipe, File device, File work, Progress p) throws IOException {
         File dmg = new File(work, "root.dmg"), vol = new File(work, "root.hfs");
         try (ZipFile z = new ZipFile(ipsw); DataInputStream r = new DataInputStream(new BufferedInputStream(new GZIPInputStream(recipe), 1 << 16))) {
             byte[] plist = member(z, "Restore.plist");
             String s = new String(plist, StandardCharsets.UTF_8);
-            if (!s.contains("8A293") || !s.contains("iPhone3,1")) throw new BadIpsw("not iPhone 4, iOS 4.0 (8A293)");
+            if (!s.contains(v.build) || !s.contains("iPhone3,1")) throw new BadIpsw("not iPhone 4, iOS " + v.name + " (" + v.build + ")");
             device.mkdirs();
-            byte[] boot = bootSource(z);
+            byte[] boot = bootSource(z, v);
             p.at(2);
             // kboot.bin: copies out of the kernel, the device tree and the logo, and what goes between
             try (OutputStream o = new BufferedOutputStream(new FileOutputStream(new File(device, "kboot.bin")))) {
@@ -399,7 +434,7 @@ public final class Builder {
             Files(new File(device, "nor.bin"), blob(r));
             Files(new File(device, "identity.json"), blob(r));
             byte[] head = blob(r), version = blob(r);
-            decryptRoot(z, dmg, q -> p.at(2 + q * 38 / 100));
+            decryptRoot(z, v, dmg, q -> p.at(2 + q * 38 / 100));
             rootVolume(dmg, vol, q -> p.at(40 + q * 25 / 100));
             dmg.delete();
             File nand = new File(device, "nand");
@@ -409,11 +444,7 @@ public final class Builder {
                 for (int i = 0; i < head.length / PS; i++) ftl.user(i, head, i * PS);
                 byte[] d = new byte[PS];
                 long rp = root.length() / PS;
-                int[][] g = new int[r.readInt()][];
-                int size = 0, k = 0;
-                for (int i = 0; i < g.length; i++) { g[i] = new int[] { r.readInt(), r.readInt() * PS }; size += g[i][1]; }
-                byte[] trees = new byte[size];
-                for (int[] x : g) { root.seek((long) x[0] * PS); root.readFully(trees, k, x[1]); k += x[1]; }
+                byte[] trees = sources(r, root);
                 int total = r.readInt(), done = 0;
                 for (int n = r.readInt(); n > 0; n--) {      // runs: first LPN, count, op, first source page
                     int lpn = r.readInt(), count = r.readInt(), op = r.readByte(), src = r.readInt();
