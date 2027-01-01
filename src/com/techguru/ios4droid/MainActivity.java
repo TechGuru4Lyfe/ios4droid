@@ -19,7 +19,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 
 public final class MainActivity extends Activity implements PhoneView.Keys, Link.Asker {
-    private static final int PICK = 1;
+    private static final int PICK = 1, PICK_IPA = 2;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private File device, state, run;
     private FrameLayout root;
@@ -32,6 +32,8 @@ public final class MainActivity extends Activity implements PhoneView.Keys, Link
     private Qmp qmp;
     private Sound sound;
     private Link link;
+    private Guest guest;
+    private boolean working;
     private boolean front;
     private boolean busy, stopping, safe;
     private long started;
@@ -120,6 +122,7 @@ public final class MainActivity extends Activity implements PhoneView.Keys, Link
         startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), PICK);
     }
     @Override protected void onActivityResult(int request, int result, Intent data) {
+        if (request == PICK_IPA && result == RESULT_OK && data != null && data.getData() != null) { ipa(data.getData()); return; }
         if (request == PICK && result == RESULT_OK && data != null && data.getData() != null && !busy) prepare(data.getData());
     }
 
@@ -188,6 +191,8 @@ public final class MainActivity extends Activity implements PhoneView.Keys, Link
             if (!nor.exists()) Files.copy(new File(device, "nor.bin").toPath(), nor.toPath());
             maps.mkdirs();
             try (InputStream in = getAssets().open("keymaps/en-us")) { Files.copy(in, new File(maps, "en-us").toPath()); }
+            boolean hand = false;
+            try { hand = Builder.agent(device, asset("guest/agent")); } catch (IOException | java.security.GeneralSecurityException e) { /* without apps and jailbreak */ }
             dns(new File(run, "resolv.conf"));
             String audio = "driver=none";
             boolean linked = false;
@@ -214,6 +219,7 @@ public final class MainActivity extends Activity implements PhoneView.Keys, Link
                 pb.environment().put("IOS_BRIDGE_CAMERA", run + "/cam");
                 pb.environment().put("IT_WIFI_SSID", Link.ssid(this));
             }
+            pb.environment().put("IOS_BRIDGE_SPOOL", run + "/spool");
             pb.environment().put("TMPDIR", run.getPath());
             pb.environment().put("HOME", run.getPath());
             pb.directory(run);
@@ -221,6 +227,7 @@ public final class MainActivity extends Activity implements PhoneView.Keys, Link
             if (!audio.equals("driver=none")) (sound = new Sound(pipe)).start();
             qemu = pb.start();
             qmp = new Qmp(ctl, qemu);
+            guest = hand ? new Guest(qmp, new File(run, "spool")) : null;
             if (linked) {
                 (link = new Link(this, run, qmp, this)).start();
                 Link l = link;
@@ -302,6 +309,7 @@ public final class MainActivity extends Activity implements PhoneView.Keys, Link
         qemu = null;
         if (link != null) link.close();
         link = null;
+        guest = null;
         if (qmp != null) qmp.close();
         if (sound != null) sound.done = true;
         qmp = null; rfb = null; sound = null;
@@ -314,7 +322,7 @@ public final class MainActivity extends Activity implements PhoneView.Keys, Link
             } catch (InterruptedException e) { how = "?"; }
             String q = tail(new File(run, "qemu.log"), 3000), iOS = tail(new File(run, "serial.log"), 3500);
             boolean fine = mine || q.contains("NAND synced");     // stopped here, or iOS powered itself off
-            String h = how, t = fine ? null : "iOS4Droid 0.2.0" + (calm ? " (safe)" : "") + "\n" + Build.MODEL + ", Android " + Build.VERSION.RELEASE + ", " + Build.DISPLAY
+            String h = how, t = fine ? null : "iOS4Droid 0.3.0" + (calm ? " (safe)" : "") + "\n" + Build.MODEL + ", Android " + Build.VERSION.RELEASE + ", " + Build.DISPLAY
                 + "\n" + how + " after " + ran + " s\n\n== emulator\n" + q + "\n\n== system\n" + crash() + "\n\n== iOS\n" + iOS;
             ui.post(() -> { if (isDestroyed()) return; report = t; setup(fine ? null : getString(R.string.ended, h + ", " + ran + " s")); });
         }, "ended").start();
@@ -334,8 +342,11 @@ public final class MainActivity extends Activity implements PhoneView.Keys, Link
 
     @Override public void onBackPressed() {
         if (qemu == null) { super.onBackPressed(); return; }
-        new AlertDialog.Builder(this).setItems(new String[] { getString(R.string.back), getString(R.string.log), getString(R.string.stop) }, (d, w) -> {
-            if (w == 1) {
+        if (working) return;
+        new AlertDialog.Builder(this).setItems(new String[] { getString(R.string.back), getString(R.string.ipa), getString(R.string.jailbreak), getString(R.string.log), getString(R.string.stop) }, (d, w) -> {
+            if (w == 1) { if (guest == null) tell(R.string.no_hand); else startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), PICK_IPA); }
+            else if (w == 2) { if (guest == null) tell(R.string.no_hand); else ask(R.string.jailbreak_ask, R.string.jailbreak_yes, this::jailbreak); }
+            else if (w == 3) {
                 TextView t = new TextView(this);
                 t.setTypeface(Typeface.MONOSPACE);
                 t.setTextSize(9);
@@ -345,12 +356,76 @@ public final class MainActivity extends Activity implements PhoneView.Keys, Link
                 ScrollView s = new ScrollView(this);
                 s.addView(t);
                 new AlertDialog.Builder(this).setView(s).setPositiveButton(R.string.back, null).show();
-            } else if (w == 2) stop();
+            } else if (w == 4) stop();
         }).show();
     }
     // Out of sight the device pauses (which also writes its storage out); back, it goes on.
-    @Override protected void onStop() { super.onStop(); front = false; if (link != null) link.active(false); if (qmp != null) qmp.run("stop"); }
-    @Override protected void onStart() { super.onStart(); front = true; if (qmp != null) qmp.run("cont"); if (link != null) link.active(true); }
+    @Override protected void onStop() { super.onStop(); front = false; if (guest != null) guest.paused = true; if (link != null) link.active(false); if (qmp != null) qmp.run("stop"); }
+    @Override protected void onStart() { super.onStart(); front = true; if (qmp != null) qmp.run("cont"); if (guest != null) guest.paused = false; if (link != null) link.active(true); }
+
+    // ---- apps and the jailbreak (Guest)
+    private interface Work { String run(Guest g, Guest.Progress p) throws IOException; }
+    private byte[] asset(String name) throws IOException {
+        try (InputStream in = getAssets().open(name)) { ByteArrayOutputStream o = new ByteArrayOutputStream(); byte[] b = new byte[8192]; for (int n; (n = in.read(b)) > 0; ) o.write(b, 0, n); return o.toByteArray(); }
+    }
+    private void tell(int text) { tell(getString(text)); }
+    private void tell(String text) { if (!isDestroyed()) new AlertDialog.Builder(this).setMessage(text).setPositiveButton(R.string.ok, null).show(); }
+    private void work(int title, Work w) {
+        Guest g = guest;
+        if (g == null || working) return;
+        working = true;
+        LinearLayout c = new LinearLayout(this);
+        c.setPadding(dp(24), dp(20), dp(24), dp(20));
+        ProgressBar b = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        b.setIndeterminate(true);
+        c.addView(b, new LinearLayout.LayoutParams(-1, -2));
+        AlertDialog d = new AlertDialog.Builder(this).setTitle(title).setView(c).setCancelable(false).show();
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        new Thread(() -> {
+            String say;
+            try { g.wait(180); say = w.run(g, n -> ui.post(() -> { b.setIndeterminate(false); b.setProgress(n); })); }
+            catch (Ipa.Bad e) { say = getString(e.p == Ipa.Problem.ENCRYPTED ? R.string.ipa_encrypted : e.p == Ipa.Problem.ARCH ? R.string.ipa_arch : e.p == Ipa.Problem.NEWER ? R.string.ipa_newer : R.string.ipa_bad, e.detail); }
+            catch (Guest.Refused e) { say = getString(R.string.ipa_refused, e.getMessage()); }
+            catch (IOException | RuntimeException e) { say = getString(R.string.work_failed, String.valueOf(e.getMessage())); }
+            String m = say;
+            ui.post(() -> { working = false; getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); if (!isDestroyed()) { d.dismiss(); tell(m); } });
+        }, "work").start();
+    }
+    private void ipa(Uri u) {
+        work(R.string.ipa, (g, p) -> {
+            File f = new File(getCacheDir(), "app.ipa");
+            try {
+                try (InputStream in = getContentResolver().openInputStream(u)) { if (in == null) throw new IOException("cannot open it"); Files.copy(in, f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING); }
+                Ipa a = Ipa.check(f);
+                g.install(f, asset("guest/install"), p);
+                return getString(R.string.ipa_done, a.name);
+            } finally { f.delete(); }
+        });
+    }
+    private void jailbreak() {
+        work(R.string.jailbreak, (g, p) -> {
+            if (g.jailbroken()) return getString(R.string.jailbreak_already);
+            File f = new File(getFilesDir(), "Cydia.tar");
+            if (!Guest.is(f, Guest.CYDIA_SHA256)) {
+                File t = new File(getCacheDir(), "Cydia.part");
+                java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(Guest.CYDIA).openConnection();
+                c.setConnectTimeout(20000);
+                c.setReadTimeout(30000);
+                try {
+                    if (c.getResponseCode() != 200) throw new IOException("HTTP " + c.getResponseCode());
+                    long all = Math.max(1, c.getContentLengthLong()), have = 0;
+                    try (InputStream in = c.getInputStream(); OutputStream o = new FileOutputStream(t)) {
+                        byte[] b = new byte[1 << 16];
+                        for (int n; (n = in.read(b)) > 0; ) { o.write(b, 0, n); if ((have += n) > 64 << 20) throw new IOException("size"); p.at((int) Math.min(30, 30 * have / all)); }
+                    }
+                    if (!Guest.is(t, Guest.CYDIA_SHA256)) throw new IOException("checksum");
+                    Files.move(t.toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                } finally { c.disconnect(); t.delete(); }
+            }
+            g.jailbreak(f, n -> p.at(30 + n * 70 / 100));
+            return getString(R.string.jailbreak_done);
+        });
+    }
 
     // ---- the phone's hardware (Link)
     private final java.util.Set<String> refused = new java.util.HashSet<>();

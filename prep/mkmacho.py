@@ -48,7 +48,8 @@ C=[seg(b'__PAGEZERO',0,TEXT,0,0,0,0),
  strc(0xc,struct.pack('<IIII',24,2,0x10000,0x10000),b'/usr/lib/libSystem.B.dylib'),
  struct.pack('<4I',0x1d,16,sigo,sigsz)]
 cm=b''.join(C); h=struct.pack('<7I',0xfeedface,12,9,2,len(C),len(cm),0x85)+cm; assert len(h)<=HDR
-img=pad(h+b'\0'*(HDR-len(h))+text,0x1000)+dfile+link; assert len(img)==sigo,(len(img),sigo)
+MARK=b'iOS4Droid guest\0'; assert len(h)<=HDR-16
+img=pad(h+b'\0'*(HDR-16-len(h))+MARK+text,0x1000)+dfile+link; assert len(img)==sigo,(len(img),sigo)
 cd=struct.pack('>IIIIIIIIIBBBBI',0xfade0c02,cdlen,0x20001,2,44+len(ident),44,0,npages,sigo,20,1,0,12,0)+ident+b''.join(hashlib.sha1(img[i*4096:(i+1)*4096]).digest() for i in range(npages))
 sig=struct.pack('>IIIII',0xfade0cc0,20+len(cd),1,0,20)+cd
 open(out,'wb').write(img+pad(sig,16)[:sigsz].ljust(sigsz,b'\0')); print(out,len(img)+sigsz)

@@ -11,6 +11,29 @@ final class Qmp {
     private final LocalSocket sock = new LocalSocket();
     private final ScheduledExecutorService q = Executors.newSingleThreadScheduledExecutor();
     private OutputStream out;
+    private final ConcurrentHashMap<String, CompletableFuture<String>> asked = new ConcurrentHashMap<>();
+    private final java.util.concurrent.atomic.AtomicInteger number = new java.util.concurrent.atomic.AtomicInteger();
+
+    /** A property of the machine set (value not null) or read, and the emulator's answer waited for. Not on the UI thread. */
+    String property(String name, String value) throws IOException {
+        String id = "a" + number.incrementAndGet();
+        CompletableFuture<String> f = new CompletableFuture<>();
+        asked.put(id, f);
+        send("{\"execute\":\"qom-" + (value == null ? "get" : "set") + "\",\"arguments\":{\"path\":\"/machine\",\"property\":\"" + name + "\""
+            + (value == null ? "" : ",\"value\":\"" + value.replace("\n", "\\n") + "\"") + "},\"id\":\"" + id + "\"}");
+        String l;
+        try { l = f.get(30, TimeUnit.SECONDS); } catch (ExecutionException | TimeoutException | CancellationException | InterruptedException e) { asked.remove(id); throw new IOException("the emulator doesn't answer"); }
+        if (l.startsWith("{\"error\"") || l.contains("\"error\": {")) throw new IOException(l.length() > 300 ? l.substring(0, 300) : l);
+        int s = l.indexOf("\"return\": \"");
+        if (s < 0) return "";
+        StringBuilder b = new StringBuilder(l.length());
+        for (int i = s + 11; l.charAt(i) != '"'; i++) {
+            char c = l.charAt(i);
+            if (c == '\\') { c = l.charAt(++i); if (c == 'n') c = '\n'; }
+            b.append(c);
+        }
+        return b.toString();
+    }
 
     Qmp(String path, Process p) {
         q.execute(() -> {
@@ -21,7 +44,17 @@ final class Qmp {
                 }
                 out = sock.getOutputStream();
                 InputStream in = sock.getInputStream();
-                Thread t = new Thread(() -> { byte[] b = new byte[4096]; try { while (in.read(b) > 0) { } } catch (IOException e) { /* gone */ } }, "qmp");
+                Thread t = new Thread(() -> {
+                    try (BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8), 1 << 16)) {
+                        for (String l; (l = r.readLine()) != null; ) {
+                            int i = l.lastIndexOf("\"id\": \"");
+                            if (i < 0) continue;
+                            CompletableFuture<String> f = asked.remove(l.substring(i + 7, l.indexOf('"', i + 7)));
+                            if (f != null) f.complete(l);
+                        }
+                    } catch (IOException e) { /* gone */ }
+                    for (CompletableFuture<String> f : asked.values()) f.cancel(false);
+                }, "qmp");
                 t.setDaemon(true);
                 t.start();
                 write("{\"execute\":\"qmp_capabilities\"}");

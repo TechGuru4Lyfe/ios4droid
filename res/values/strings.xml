@@ -23,4 +23,19 @@
     <string name="report">Error report</string>
     <string name="safe">Start in safe mode (no sound or network)</string>
     <string name="copy">Copy</string>
+    <string name="ok">OK</string>
+    <string name="ipa">Install an IPA</string>
+    <string name="jailbreak">Jailbreak (Cydia)</string>
+    <string name="jailbreak_yes">Jailbreak</string>
+    <string name="jailbreak_ask">Jailbreaking gives you root in this iOS and installs Cydia. The app downloads Cydia\'s 15 MB package from GitHub and checks it.\n\nTo undo it, use Factory reset, which also erases everything else you changed.</string>
+    <string name="jailbreak_done">Jailbroken. Cydia is on the last page of the Home screen.\n\nThe first time you open it, it says Preparing Filesystem for about a minute, then closes. Open it again.</string>
+    <string name="jailbreak_already">This iOS is already jailbroken. Cydia is on the Home screen.</string>
+    <string name="ipa_done">%1$s is on the Home screen.</string>
+    <string name="ipa_bad">This is not an iPhone app (.ipa), or it is damaged.%1$s</string>
+    <string name="ipa_encrypted">This app is a copy-protected App Store download, which only runs on devices of the Apple ID that got it. Use an unprotected build, such as one you made yourself.%1$s</string>
+    <string name="ipa_arch">This app has no 32-bit version for the iPhone 4.%1$s</string>
+    <string name="ipa_newer">This app needs iOS %1$s or later. This is iOS 4.0.</string>
+    <string name="ipa_refused">iOS refused the app: %1$s</string>
+    <string name="work_failed">It didn\'t work: %1$s</string>
+    <string name="no_hand">The app can\'t reach into this iOS. Stop the emulator and switch it on again. If that doesn\'t help, remove the device and set it up again.</string>
 </resources>

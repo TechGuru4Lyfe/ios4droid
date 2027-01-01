@@ -22,4 +22,19 @@
     <string name="report">Hata raporu</string>
     <string name="safe">Güvenli modda aç (ses ve ağ yok)</string>
     <string name="copy">Kopyala</string>
+    <string name="ok">Tamam</string>
+    <string name="ipa">IPA yükle</string>
+    <string name="jailbreak">Jailbreak (Cydia)</string>
+    <string name="jailbreak_yes">Jailbreak yap</string>
+    <string name="jailbreak_ask">Jailbreak, bu iOS\'ta root yetkisi verir ve Cydia\'yı kurar. Uygulama, Cydia\'nın 15 MB\'lık paketini GitHub\'dan indirip doğrular.\n\nGeri almak için Fabrika ayarlarına dön\'ü kullan; bu, yaptığın diğer her şeyi de siler.</string>
+    <string name="jailbreak_done">Jailbreak tamam. Cydia, ana ekranın son sayfasında.\n\nİlk açılışta yaklaşık bir dakika Preparing Filesystem yazar, sonra kapanır. Yeniden aç.</string>
+    <string name="jailbreak_already">Bu iOS\'a zaten jailbreak yapılmış. Cydia ana ekranda.</string>
+    <string name="ipa_done">%1$s ana ekranda.</string>
+    <string name="ipa_bad">Bu bir iPhone uygulaması (.ipa) değil ya da bozuk.%1$s</string>
+    <string name="ipa_encrypted">Bu uygulama kopya korumalı bir App Store indirmesi; yalnızca onu alan Apple kimliğinin cihazlarında çalışır. Korumasız bir sürüm kullan, örneğin kendi derlediğin.%1$s</string>
+    <string name="ipa_arch">Bu uygulamada iPhone 4 için 32 bit sürüm yok.%1$s</string>
+    <string name="ipa_newer">Bu uygulama iOS %1$s veya üstünü istiyor. Bu, iOS 4.0.</string>
+    <string name="ipa_refused">iOS uygulamayı kabul etmedi: %1$s</string>
+    <string name="work_failed">Olmadı: %1$s</string>
+    <string name="no_hand">Uygulama bu iOS\'un içine erişemiyor. Emülatörü durdurup yeniden aç. Düzelmezse cihazı kaldırıp yeniden kur.</string>
 </resources>

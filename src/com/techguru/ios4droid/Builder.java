@@ -319,6 +319,42 @@ public final class Builder {
         }
     }
 
+    private static final String[] AGENT_FILE = { "bus1-ce3", "bus0-ce0", "bus1-ce3", "bus0-ce0", "bus0-ce1" };
+    private static final long[] AGENT_AT = { 84741888, 85282560, 85282560, 84746112, 84746112 };
+    private static final String[] AGENT_OLD = { "23c5fc8c2553a682", "c7bd46e69ed02fc9", "68e774407df9efe3", "45b59c01f42b2838", "ab0fe4d764fe9e27" };
+    /** Puts the app's hand inside iOS (guest/agent.c) where CrashHousekeeping lies, which only tidies crash logs and which
+     *  iOS starts as root. Older devices get it too, newer ones of it replace it. False where neither is found. */
+    static boolean agent(File device, byte[] agent) throws IOException, GeneralSecurityException {
+        if (agent.length > 17488) throw new IOException("agent");
+        byte[] mark = "iOS4Droid guest".getBytes(StandardCharsets.US_ASCII);
+        byte[][] now = new byte[5][PS];
+        RandomAccessFile[] f = new RandomAccessFile[5];
+        try {
+            boolean ours = false, apples = true;
+            for (int i = 0; i < 5; i++) {
+                f[i] = new RandomAccessFile(new File(device, "nand/" + AGENT_FILE[i] + ".pages"), "rw");
+                f[i].seek(AGENT_AT[i]);
+                f[i].readFully(now[i]);
+                for (int k = 0; k < PS; k++) now[i][k] = (byte) ~now[i][k];
+                StringBuilder h = new StringBuilder();
+                for (byte x : java.security.MessageDigest.getInstance("SHA-256").digest(now[i])) h.append(String.format("%02x", x));
+                apples &= h.toString().startsWith(AGENT_OLD[i]);
+                if (i == 0) ours = Arrays.equals(Arrays.copyOfRange(now[0], 0x7f0, 0x7ff), mark);
+            }
+            if (!ours && !apples) return false;
+            for (int i = 4; i >= 0; i--) {
+                byte[] p = new byte[PS];
+                int n = Math.min(PS, agent.length - i * PS);
+                if (n > 0) System.arraycopy(agent, i * PS, p, 0, n);
+                if (Arrays.equals(p, now[i])) continue;
+                for (int k = 0; k < PS; k++) p[k] = (byte) ~p[k];
+                f[i].seek(AGENT_AT[i]);
+                f[i].write(p);
+            }
+            return true;
+        } finally { for (RandomAccessFile x : f) if (x != null) x.close(); }
+    }
+
     // ---- recipe.bin (gzip): written by tools/MakeRecipe
 
     static byte[] blob(DataInputStream in) throws IOException { byte[] b = new byte[in.readInt()]; in.readFully(b); return b; }

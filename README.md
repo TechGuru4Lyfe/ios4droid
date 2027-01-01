@@ -7,8 +7,8 @@ frame whose keys work: Home, power, volume and the ring switch.
 (SHA-1 `171c2a3995fa149f2a369ccd87f82c5c30da3f88`) and prepares the device on the phone. Please don't add firmware to issues
 or to this repository.
 
-> Runs on a Pixel phone (0.1.3, confirmed). 0.2.0's links to the phone's hardware were each checked with iOS 4.0 on a PC,
-> fed by hand; the Android half that reads the real sensors is not confirmed on a phone yet.
+> Runs on a Pixel phone. What is new in 0.3.0 (apps, jailbreak) ran from the app's own code against iOS 4.0 on a PC and is not
+> confirmed on a phone yet.
 
 ## Works
 Home screen, touch with up to five fingers, Settings, Phone, iPod, Safari (plain HTTP), Notes, Maps without tiles, volume,
@@ -26,6 +26,17 @@ From the phone, since 0.2.0:
 | back and front cameras, microphone | Camera, Voice Memos (permission asked at first use) |
 | vibration motor | buzzes |
 | time zone | sent by the simulated network |
+
+## Apps and jailbreak
+Press Back while iOS runs.
+
+- **Install an IPA** hands the file to iOS's own installer, so the app gets a normal icon and is deleted the normal way. It must
+  be 32-bit (armv6 or armv7), need no more than iOS 4.0, and not be encrypted: App Store downloads are, and only run on their
+  buyer's devices. Install only apps you have the right to use.
+- **Jailbreak (Cydia)** downloads the Cydia bootstrap that [gala](https://github.com/codyd51/gala) keeps for this firmware
+  (15 MB, fixed revision, SHA-256 checked; not part of this repository), unpacks it and lets `/private/var` keep set-user-ID
+  programs. It survives restarts. Factory reset undoes it. Cydia needs its own servers for packages; whether they still answer
+  is out of this project's hands.
 
 ## Doesn't
 GPU: everything is drawn in software, so animations are slow and OpenGL games won't run. Real calls and texts, Bluetooth,
@@ -47,6 +58,14 @@ equals the device that FirmwareKit prepares, byte for byte.
 patch) hands back what iOS switches on, and takes camera pictures from a mapped file and the microphone from a pipe.
 iOS's location service is pointed at an address inside the emulator's own network (one string in the prepared device, changed
 on the phone at start), where `Als.java` answers with the phone's position. The app itself sends none of it anywhere.
+
+## How the app reaches into iOS
+`guest/agent.c` lies in the prepared flash where iOS has `CrashHousekeeping`, a start-up job that only tidies crash logs, and so
+runs as root. It takes orders from the emulator alone, over a coprocessor instruction the emulator traps, and opens no socket.
+`Guest.java` gives the orders. Signature checks are off in this emulated kernel; for an install `guest/install.c` also creates
+`/var/mobile/tdmtanf`, a switch Apple's `installd` has for skipping them, and removes it afterwards. Both programs are built
+with `guest/mkmacho.py` (clang and lld, no Apple tools): `mkmacho.py agent.c agent CrashHousekeeping` and
+`mkmacho.py install.c install com.techguru.ios4droid.install`, into `assets/guest/`.
 
 ## Building
 1. Check out [qemu-ios](https://github.com/samhenrigold/qemu-ios) at `3225de2b8ca2af2872eea0c1565f5e4eeb19ca43`, apply

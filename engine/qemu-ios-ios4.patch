@@ -314,6 +314,36 @@ index da1bb70..8fc41b4 100644
      object_class_property_add_bool(klass, "usb-charger", ipad1_get_usb_charger,
                                     ipad1_set_usb_charger);
      object_class_property_set_description(klass, "usb-charger",
+diff --git a/hw/arm/ipod-agent.c b/hw/arm/ipod-agent.c
+index af499dd..e289689 100644
+--- a/hw/arm/ipod-agent.c
++++ b/hw/arm/ipod-agent.c
+@@ -167,11 +167,20 @@ int ipod_agent_submit(IPodAgent *a, const char *request)
+             return -EINVAL;
+         }
+     }
+-    body = g_base64_decode(nl + 1, &body_len);
+-    /* GLib's decoder ignores invalid characters; require canonical encoding. */
+-    g_autofree char *encoded = g_base64_encode(body, body_len);
+-    if (strcmp(encoded, nl + 1)) {
+-        return -EINVAL;
++    if (nl[1] == '@') {
++        /* "@": the body is the file IOS_BRIDGE_SPOOL names, as the application left it; JSON takes 0.4 s for 150 KB. */
++        const char *spool = getenv("IOS_BRIDGE_SPOOL");
++
++        if (nl[2] || !spool || !g_file_get_contents(spool, (char **)&body, &body_len, NULL)) {
++            return -EINVAL;
++        }
++    } else {
++        body = g_base64_decode(nl + 1, &body_len);
++        /* GLib's decoder ignores invalid characters; require canonical encoding. */
++        g_autofree char *encoded = g_base64_encode(body, body_len);
++        if (strcmp(encoded, nl + 1)) {
++            return -EINVAL;
++        }
+     }
+     if (nl - request + 1 + body_len > IT_AGENT_REQUEST_MAX) {
+         return -EFBIG;
 diff --git a/hw/arm/ipod_touch_amc.c b/hw/arm/ipod_touch_amc.c
 index cc37024..68ba775 100644
 --- a/hw/arm/ipod_touch_amc.c
