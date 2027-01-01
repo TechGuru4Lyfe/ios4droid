@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="intro">Herkese açık ilk iOS 4 olan iOS 4.0\'ı (8A293) kendi yazılım dosyandan çalıştırır.\n\niPhone3,1_4.0_8A293_Restore.ipsw dosyasını seç. Uygulamada Apple dosyası yoktur.\n\nKurulum için yaklaşık 4 GB boş alan gerekir, sonrasında yaklaşık 1,5 GB kalır.</string>
+    <string name="intro">Herkese açık ilk iOS 4 olan iOS 4.0, kendi yazılım dosyandan.</string>
     <string name="ready">iOS %1$s hazır. Yaptığın değişiklikler saklanır.\n\nÇalışırken uygulama yükleme, jailbreak, günlük veya durdurma için Geri\'ye bas. Düzgün kapatmak için sağ kenardaki güç tuşunu basılı tut.</string>
     <string name="choose">IPSW dosyasını seç</string>
     <string name="start">Aç</string>
@@ -11,7 +11,7 @@
     <string name="cancel">Vazgeç</string>
     <string name="copying">Dosya kopyalanıyor…</string>
     <string name="preparing">iOS %2$s hazırlanıyor… %%%1$d</string>
-    <string name="space">Yer yetersiz: yaklaşık 4 GB boşaltıp yeniden dene.</string>
+    <string name="space">Yer yetersiz: yaklaşık %1$.1f GB boşaltıp yeniden dene.</string>
     <string name="bad">Beklenen dosya bu değil (iPhone 4, iOS %1$s, %2$s) ya da bozuk: %3$s</string>
     <string name="failed">Kurulum başarısız: %1$s</string>
     <string name="ended">Emülatör durdu: %1$s</string>
@@ -26,8 +26,8 @@
     <string name="ipa">IPA yükle</string>
     <string name="jailbreak">Jailbreak (Cydia)</string>
     <string name="jailbreak_yes">Jailbreak yap</string>
-    <string name="jailbreak_ask">Jailbreak, bu iOS\'ta root yetkisi verir ve Cydia\'yı kurar. Uygulama, Cydia\'nın 15 MB\'lık paketini GitHub\'dan indirip doğrular.\n\nGeri almak için Fabrika ayarlarına dön\'ü kullan; bu, yaptığın diğer her şeyi de siler.</string>
-    <string name="jailbreak_done">Jailbreak tamam. Cydia, ana ekranın son sayfasında.\n\nİlk açılışta yaklaşık bir dakika Preparing Filesystem yazar, sonra kapanır. Yeniden aç.</string>
+    <string name="jailbreak_ask">Jailbreak, bu iOS\'ta root yetkisi verir ve Cydia\'yı kurar. Uygulama, Cydia paketini (8 MB) GitHub\'dan indirip doğrular.\n\nGeri almak için Fabrika ayarlarına dön\'ü kullan; bu, yaptığın diğer her şeyi de siler.</string>
+    <string name="jailbreak_done">Jailbreak tamam. Cydia, ana ekranın son sayfasında.</string>
     <string name="jailbreak_already">Bu iOS\'a zaten jailbreak yapılmış. Cydia ana ekranda.</string>
     <string name="ipa_done">%1$s ana ekranda.</string>
     <string name="ipa_bad">Bu bir iPhone uygulaması (.ipa) değil ya da bozuk.%1$s</string>
@@ -40,6 +40,10 @@
     <string name="version">iOS %1$s</string>
     <string name="version_ready">Hazır</string>
     <string name="version_none">Kurulu değil</string>
-    <string name="intro5">Bildirim Merkezi olan ilk iOS\'u, iOS 5.0\'ı (9A334) kendi yazılım dosyandan çalıştırır.\n\niPhone3,1_5.0_9A334_Restore.ipsw dosyasını seç. Uygulamada Apple dosyası yoktur. iOS 4.0\'ın olduğu gibi kalır.\n\nKurulum için yaklaşık 4 GB boş alan gerekir, sonrasında yaklaşık 1,5 GB kalır.</string>
-    <string name="first5">İlk açılışta iOS 5\'in kendi kurulumu dil, Wi-Fi ve Apple\'ın koşullarını sorar. Set Up as New iPhone\'u seç, Apple ID adımını atla.</string>
+    <string name="intro5">Bildirim Merkezi olan ilk sürüm, iOS 5.0, kendi yazılım dosyandan.</string>
+    <string name="first5">İlk açılışta iOS\'un kendi kurulumu dil, Wi-Fi ve Apple\'ın koşullarını sorar. Set Up as New iPhone\'u seç, Apple ID adımını atla.</string>
+    <string name="intro6">Klasik görünümün son sürümü, iOS 6.0, kendi yazılım dosyandan. Apple Haritalar ve Passbook bu sürümle geldi; harita çizimi GPU istediği için burada boş kalır.</string>
+    <string name="intro7">Denetim Merkezi ve yeni tasarımıyla iOS 7.0, kendi yazılım dosyandan. Dördünün en ağırı; GPU olmadığı için bulanıklık yerine düz renk görünür.</string>
+    <string name="needs">iPhone3,1_%1$s_%2$s_Restore.ipsw dosyasını seç. Uygulamada Apple dosyası yoktur, her sürümün verisi ayrı durur.\n\nKurulum için yaklaşık %3$.1f GB boş alan gerekir; bunun yaklaşık yarısı kalıcıdır.</string>
+    <string name="first7">İlk açılışta iOS\'un kendi kurulumu dil, Wi-Fi ve Apple\'ın koşullarını sorar. Set Up as New iPhone\'u seç, Apple ID adımını atla.\n\nBu ilk açılış birkaç dakika sürer; elmanın altında ilerleme çubuğu görünür.</string>
 </resources>

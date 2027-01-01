@@ -1,0 +1,4 @@
+# CoreImage: the CPU context in place of the GPU one (+glesContextOptions: goes to +clContextOptions:)
+1303275940 b0b545f6 00f032b8
+# hash of page 6124
+1584373614 ce2aa72206d3a1750ef7c28af4c75d28abd50a07 6b26d41fbff1aa218e43dbd68cacaaf8977cbdf4

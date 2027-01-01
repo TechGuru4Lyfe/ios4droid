@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">iOS4Droid</string>
-    <string name="intro">Runs iOS 4.0 (8A293), the first public iOS 4, from your own firmware file.\n\nChoose iPhone3,1_4.0_8A293_Restore.ipsw. The app contains no Apple files.\n\nSetup needs about 4 GB free, then keeps about 1.5 GB.</string>
+    <string name="intro">iOS 4.0, the first public iOS 4, from your own firmware file.</string>
     <string name="ready">iOS %1$s is ready. What you change is kept.\n\nPress Back while it runs for apps, the jailbreak, the log or to stop. Hold the power key on the right edge to switch off properly.</string>
     <string name="choose">Choose the IPSW</string>
     <string name="start">Switch on</string>
@@ -12,7 +12,7 @@
     <string name="cancel">Cancel</string>
     <string name="copying">Copying the file…</string>
     <string name="preparing">Preparing iOS %2$s… %1$d%%</string>
-    <string name="space">Not enough space: free about 4 GB and try again.</string>
+    <string name="space">Not enough space: free about %1$.1f GB and try again.</string>
     <string name="bad">This is not the expected file (iPhone 4, iOS %1$s, %2$s), or it is damaged: %3$s</string>
     <string name="failed">Setup failed: %1$s</string>
     <string name="ended">The emulator stopped: %1$s</string>
@@ -27,8 +27,8 @@
     <string name="ipa">Install an IPA</string>
     <string name="jailbreak">Jailbreak (Cydia)</string>
     <string name="jailbreak_yes">Jailbreak</string>
-    <string name="jailbreak_ask">Jailbreaking gives you root in this iOS and installs Cydia. The app downloads Cydia\'s 15 MB package from GitHub and checks it.\n\nTo undo it, use Factory reset, which also erases everything else you changed.</string>
-    <string name="jailbreak_done">Jailbroken. Cydia is on the last page of the Home screen.\n\nThe first time you open it, it says Preparing Filesystem for about a minute, then closes. Open it again.</string>
+    <string name="jailbreak_ask">Jailbreaking gives you root in this iOS and installs Cydia. The app downloads Cydia\'s package (8 MB) from GitHub and checks it.\n\nTo undo it, use Factory reset, which also erases everything else you changed.</string>
+    <string name="jailbreak_done">Jailbroken. Cydia is on the last page of the Home screen.</string>
     <string name="jailbreak_already">This iOS is already jailbroken. Cydia is on the Home screen.</string>
     <string name="ipa_done">%1$s is on the Home screen.</string>
     <string name="ipa_bad">This is not an iPhone app (.ipa), or it is damaged.%1$s</string>
@@ -41,6 +41,10 @@
     <string name="version">iOS %1$s</string>
     <string name="version_ready">Ready</string>
     <string name="version_none">Not set up</string>
-    <string name="intro5">Runs iOS 5.0 (9A334), the first iOS with Notification Center, from your own firmware file.\n\nChoose iPhone3,1_5.0_9A334_Restore.ipsw. The app contains no Apple files. Your iOS 4.0 stays as it is.\n\nSetup needs about 4 GB free, then keeps about 1.5 GB.</string>
-    <string name="first5">The first time, iOS 5\'s own setup asks for your language, Wi-Fi and Apple\'s terms. Choose Set Up as New iPhone and skip the Apple ID.</string>
+    <string name="intro5">iOS 5.0, the first with Notification Center, from your own firmware file.</string>
+    <string name="first5">The first time, iOS\'s own setup asks for your language, Wi-Fi and Apple\'s terms. Choose Set Up as New iPhone and skip the Apple ID.</string>
+    <string name="intro6">iOS 6.0, the last with the classic look, from your own firmware file. It brought Apple\'s Maps and Passbook; the map itself stays blank here, as drawing it needs a GPU.</string>
+    <string name="intro7">iOS 7.0, the redesign with Control Center, from your own firmware file. It is the heaviest of the four, and without a GPU its blur is a plain tint.</string>
+    <string name="needs">Choose iPhone3,1_%1$s_%2$s_Restore.ipsw. The app contains no Apple files, and each version keeps its own data.\n\nSetup needs about %3$.1f GB free; about half of that stays.</string>
+    <string name="first7">The first time, iOS\'s own setup asks for your language, Wi-Fi and Apple\'s terms. Choose Set Up as New iPhone and skip the Apple ID.\n\nThis first start takes several minutes, with a progress bar under the apple.</string>
 </resources>

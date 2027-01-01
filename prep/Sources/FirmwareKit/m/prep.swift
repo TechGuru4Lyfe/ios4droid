@@ -24,6 +24,8 @@ public enum Prep {
         try to.setMode(dst, item.mode & 0o7777)
         try to.setModified(dst, item.modified)
     }
+    /// 7.0's kernel refuses to mount / read-write; this one doesn't, as on a jailbroken phone.
+    static func rootWritable(_ k: Data) throws -> Data { var b = [UInt8](k); let r = try RootMountPatch.locate(Image(b)); p("root mount check @\(r.offset)"); r.write(into: &b); return Data(b) }
     /// fwprep IPSWDIR entry.json OUT [it_keybag]
     public static func run(_ a: [String]) async throws {
         let ipsw = URL(fileURLWithPath: a[1]), out = URL(fileURLWithPath: a[3]), fm = FileManager.default
@@ -42,14 +44,17 @@ public enum Prep {
             try VFDecrypt.decrypt(input: find(keys["rootfs"]!["file"]!), output: f("rootfs.dmg"), key: Data(hex: keys["rootfs"]!["key"]!)!)
             p("decrypted")
         }
+        let major = Int((e["version"] as! String).prefix { $0 != "." })!, v6 = major >= 6
         let seed = "iphone4-8A293-default"
         let ident = try UnitIdentity.synthesize(seed: seed, storage: "16g", modelNumber: KBoot.Board.n90.modelNumber).addingIMEI(seed: seed)
         try ident.json().write(to: out.appendingPathComponent("identity.json"))
-        try KBoot.write(decrypted: dec, to: out.appendingPathComponent("kboot.bin"), identity: ident)
+        try KBoot.write(decrypted: dec, to: out.appendingPathComponent("kboot.bin"), identity: ident, kernelOverride: try major < 7 ? nil : rootWritable(Data(contentsOf: f("kernelcache.mach"))))
         try Data(repeating: 0xFF, count: 1 << 20).write(to: out.appendingPathComponent("nor.bin"))
         p("kboot")
         let geo = K48NAND.Geometry.k48With16GB, mbr = out.appendingPathComponent("mbr.bin")
-        try K48NAND.makeMBR(geometry: geo, systemMiB: 1280).write(to: mbr)
+        K48NAND.fillLast = major >= 6
+        // iOS says "Storage Almost Full" below a tenth of the system volume: room for a jailbreak
+        try K48NAND.makeMBR(geometry: geo, systemMiB: major < 6 ? 1280 : major == 6 ? 1640 : 1940).write(to: mbr)
         let parts = try K48NAND.partitions(mbr: [UInt8](Data(contentsOf: mbr)))
         let system = out.appendingPathComponent("system.img"), data = out.appendingPathComponent("data.img")
         try? fm.removeItem(at: system); try? fm.removeItem(at: data)
@@ -66,9 +71,38 @@ public enum Prep {
                 let env = NSMutableDictionary(dictionary: d["EnvironmentVariables"] as? [String: Any] ?? [:])
                 env["CA_ENABLE_OGL"] = "0"; env["MBX2D_PAGE_FLIP"] = "0"; d["EnvironmentVariables"] = env
                 d["StandardOutPath"] = "/dev/console"; d["StandardErrorPath"] = "/dev/console" }
+            if v6 {     // the render server is its own job from 6.0 on
+                try rewrite(v, D + "com.apple.backboardd.plist") { d in
+                    let env = NSMutableDictionary(dictionary: d["EnvironmentVariables"] as? [String: Any] ?? [:])
+                    env["CA_ENABLE_OGL"] = "0"; env["MBX2D_PAGE_FLIP"] = "0"; d["EnvironmentVariables"] = env
+                    d["StandardOutPath"] = "/dev/console"; d["StandardErrorPath"] = "/dev/console" }
+            }
             try rewrite(v, D + "com.apple.BTServer.plist") { $0["Disabled"] = true }
-            let r = try Activation.run(on: v, "usr/libexec/lockdownd")
-            p("lockdownd: \(r.patch?.strategy ?? "-") @\(r.patch?.offset ?? -1)")
+            // files.txt beside entry.json: "path byte old new" in a program of the system volume, signed again
+            if let t = try? String(contentsOf: URL(fileURLWithPath: a[2]).deletingLastPathComponent().appendingPathComponent("files.txt"), encoding: .utf8) {
+                for l in t.split(separator: "\n") where !l.hasPrefix("#") {
+                    let w = l.split(separator: " ").map(String.init), at = Int(w[1])!, old = Data(hex: w[2])!, new = Data(hex: w[3])!
+                    var d = try v.contents(at: w[0])
+                    guard old.count == new.count, Data(d[d.startIndex + at..<d.startIndex + at + old.count]) == old else { throw FirmwareError(.unsupported, "\(w[0]) at \(at)") }
+                    d.replaceSubrange(d.startIndex + at..<d.startIndex + at + new.count, with: new)
+                    try v.put(Activation.signed(d), at: w[0], mode: 0o755)
+                    p("\(w[0]) patched")
+                }
+            }
+            if major >= 7 {
+                // the app's agent before the hundred jobs 7.0 starts in its lowest band, and without those an emulated phone has
+                // no use for: Bluetooth's other servers (they ask SpringBoard again and again), updates, usage reports
+                try rewrite(v, D + "com.apple.CrashHousekeeping.plist") { $0["POSIXSpawnType"] = "Interactive" }
+                for j in ["BTServer.le", "BTServer.avrcp", "BTServer.map", "DumpPanic", "DumpBasebandCrash", "OTACrashCopier", "OTATaskingAgent", "OTAPKIAssetTool", "mobile.softwareupdated", "softwarebehaviorservicesd", "aggregated", "aggregated.addaily", "powerlog", "awdd", "daily", "prdaily", "mediastream.mstreamd", "atc.atwakeup", "hpfd.mobile", "lskdrl", "nfsconf", "mobile.fud", "routined", "crash_mover"] {
+                    try rewrite(v, D + "com.apple.\(j).plist") { $0["Disabled"] = true }
+                }
+            }
+            if v6 {     // as a factory unit: in its data ark below
+                guard try v.contents(at: "usr/libexec/lockdownd").range(of: Data("FactoryActivated\0".utf8)) != nil else { throw FirmwareError(.unsupported, "lockdownd") }
+            } else {
+                let r = try Activation.run(on: v, "usr/libexec/lockdownd")
+                p("lockdownd: \(r.patch?.strategy ?? "-") @\(r.patch?.offset ?? -1)")
+            }
             // 5.0 on, whose system files are compressed on the volume: the app's agent in a plain file of fixed size, which it
             // can replace in place (4.0's is put in by the app)
             if a.count > 5 {
@@ -77,12 +111,34 @@ public enum Prep {
             }
             try HFSPlusWriter.edit(data, date: newest) { dv in
                 try copyTree(v, "private/var", to: dv, "", &own)
+                if v6 {
+                    let d: [String: Any] = ["com.apple.mobile.lockdown_cache-ActivationState": "FactoryActivated"]
+                    for (n, o) in [("root/Library", 0), ("root/Library/Lockdown", 0)] where !dv.exists(n) { try dv.makeDirectory(n); own.append((n, UInt32(o), 0)) }
+                    try dv.put(PropertyListSerialization.data(fromPropertyList: d, format: .xml, options: 0), at: "root/Library/Lockdown/data_ark.plist")
+                    own.append(("root/Library/Lockdown/data_ark.plist", 0, 0))
+                }
+                if major >= 7 {        // or the Home screen leaves Cydia out
+                    try dv.put(PropertyListSerialization.data(fromPropertyList: ["SBShowNonDefaultSystemApps": true], format: .xml, options: 0), at: "mobile/Library/Preferences/com.apple.springboard.plist")
+                    own.append(("mobile/Library/Preferences/com.apple.springboard.plist", 501, 501))
+                }
                 if a.count > 5 {       // locationd asks the app, not Apple
                     let d: [String: Any] = ["AppleLocationServer": "http://10.0.2.100:8080/clls/wloc", "AppleLocationServerRequiresCert": false]
                     try dv.put(PropertyListSerialization.data(fromPropertyList: d, format: .xml, options: 0), at: "mobile/Library/Preferences/com.apple.locationd.plist")
                     own.append(("mobile/Library/Preferences/com.apple.locationd.plist", 501, 501))
                 }
             }
+        }
+        // patches.txt beside entry.json: "byte old new" in the system volume, each checked first
+        let pt = URL(fileURLWithPath: a[2]).deletingLastPathComponent().appendingPathComponent("patches.txt")
+        if let t = try? String(contentsOf: pt, encoding: .utf8) {
+            let h = try FileHandle(forUpdating: system)
+            for l in t.split(separator: "\n") where !l.hasPrefix("#") {
+                let w = l.split(separator: " "), at = UInt64(w[0])!, old = Data(hex: String(w[1]))!, new = Data(hex: String(w[2]))!
+                try h.seek(toOffset: at)
+                guard try h.read(upToCount: old.count) == old, old.count == new.count else { throw FirmwareError(.unsupported, "patch at \(at)") }
+                try h.seek(toOffset: at); try h.write(contentsOf: new)
+            }
+            try h.close(); p("patched")
         }
         let sv = try HFSPlusVolume(system, writable: true); _ = try sv.normalize(after: newest, to: newest)
         let dv = try HFSPlusVolume(data, writable: true)

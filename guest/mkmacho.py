@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""mkmacho.py SRC.c OUT [ident]: a small armv7 Mach-O executable for iOS 4 from freestanding C, no Apple tools."""
+"""mkmacho.py SRC.c OUT [ident [entitlements.plist]]: a small armv7 Mach-O executable for iOS 4 from freestanding C, no Apple tools."""
 import subprocess,sys,struct,hashlib,os,tempfile
 src,out=sys.argv[1:3]; ident=(sys.argv[3] if len(sys.argv)>3 else os.path.basename(out)).encode()+b'\0'
 t=tempfile.mkdtemp(); o=t+'/a.o'; e=t+'/a.elf'; TEXT=0x1000; HDR=0x800
@@ -30,7 +30,8 @@ for a,n in imps: nl+=struct.pack('<IBBHI',len(strs),1,0,0x100,0); strs+=b'_'+n.e
 strs=pad(strs,16)
 dfile=pad(data,0x1000); le=tseg+len(dfile); dvm=max(0x1000,(bss-daddr+0xfff)&~0xfff,len(dfile)); lev=daddr+dvm
 link=bind+nl+strs; symo=le+len(bind); stro=symo+len(nl); sigo=(le+len(link)+15)&~15; link=pad(link,16)
-npages=(sigo+0xfff)>>12; cdlen=44+len(ident)+20*npages; sigsz=(12+8+cdlen+15)&~15
+ent=open(sys.argv[4],'rb').read() if len(sys.argv)>4 else b''; ent=ent and struct.pack('>II',0xfade7171,8+len(ent))+ent; sp=5 if ent else 0
+npages=(sigo+0xfff)>>12; cdlen=44+len(ident)+20*(sp+npages); sigsz=(12+(16 if ent else 8)+cdlen+len(ent)+15)&~15
 def seg(n,va,vs,fo,fs,mp,ip,secs=[]):
     c=struct.pack('<II16sIIIIiiII',1,56+68*len(secs),n,va,vs,fo,fs,mp,ip,len(secs),0)
     for s in secs: c+=struct.pack('<16s16sIIIIIIIII',s[0],n,s[1],s[2],s[3],2,0,0,s[4],0,0)
@@ -50,6 +51,6 @@ C=[seg(b'__PAGEZERO',0,TEXT,0,0,0,0),
 cm=b''.join(C); h=struct.pack('<7I',0xfeedface,12,9,2,len(C),len(cm),0x85)+cm; assert len(h)<=HDR
 MARK=b'iOS4Droid guest\0'; assert len(h)<=HDR-16
 img=pad(h+b'\0'*(HDR-16-len(h))+MARK+text,0x1000)+dfile+link; assert len(img)==sigo,(len(img),sigo)
-cd=struct.pack('>IIIIIIIIIBBBBI',0xfade0c02,cdlen,0x20001,2,44+len(ident),44,0,npages,sigo,20,1,0,12,0)+ident+b''.join(hashlib.sha1(img[i*4096:(i+1)*4096]).digest() for i in range(npages))
-sig=struct.pack('>IIIII',0xfade0cc0,20+len(cd),1,0,20)+cd
+cd=struct.pack('>IIIIIIIIIBBBBI',0xfade0c02,cdlen,0x20001,2,44+len(ident)+20*sp,44,sp,npages,sigo,20,1,0,12,0)+ident+(hashlib.sha1(ent).digest()+bytes(80) if ent else b'')+b''.join(hashlib.sha1(img[i*4096:(i+1)*4096]).digest() for i in range(npages))
+sig=struct.pack('>IIIIIII',0xfade0cc0,28+len(cd)+len(ent),2,0,28,5,28+len(cd))+cd+ent if ent else struct.pack('>IIIII',0xfade0cc0,20+len(cd),1,0,20)+cd
 open(out,'wb').write(img+pad(sig,16)[:sigsz].ljust(sigsz,b'\0')); print(out,len(img)+sigsz)

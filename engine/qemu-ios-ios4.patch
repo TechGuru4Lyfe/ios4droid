@@ -442,10 +442,21 @@ index f15b252..0895c5b 100644
          lis302dl_gravity(s, now, g);
          lis302dl_mounted(s, g, values);
 diff --git a/hw/arm/ipod_touch_multitouch.c b/hw/arm/ipod_touch_multitouch.c
-index 4326a6f..80e5a40 100644
+index 4326a6f..1de066f 100644
 --- a/hw/arm/ipod_touch_multitouch.c
 +++ b/hw/arm/ipod_touch_multitouch.c
-@@ -104,6 +104,7 @@ const MTSensorProfile mt_profile_n81 = {
+@@ -43,6 +43,10 @@ static int16_t mt_clamp_vel(int64_t v)
+     return (int16_t)v;
+ }
+ 
++/* iOS 7 opens Control Center only for a contact that says it came from past the glass's edge: later panel firmware's
++ * longer paths, which the model speaks for a board or with edge-paths=on. */
++static bool mt_flags(const IPodTouchMultitouchState *s) { return s->profile->contact_flags || s->edge_paths; }
++
+ /*
+  * The iPod (Zephyr2) frame: iPod touch 2G and 1G. frame_* fitted from the point
+  * GraphicsServices reports for each tap (read through the gdbstub with lldb:
+@@ -104,6 +108,7 @@ const MTSensorProfile mt_profile_n81 = {
      .frame_y0 = -215, .frame_height = 7360,
  };
  
@@ -453,6 +464,44 @@ index 4326a6f..80e5a40 100644
  /*
   * iPhone 3GS (N88): an N1 sensor too, family 0x54. Its mtprops entry is "N1F54,1", firmware 0x0066 (3.1.3
   * iPhone.mtprops, the file the kernel downloads on 3.1.3 and 4.x alike). Surface as the N81 profile; frame_*
+@@ -681,7 +686,7 @@ static MTFrame *mt_build_frame(IPodTouchMultitouchState *s,
+     MTFrame *frame = (MTFrame *) buf;
+     uint8_t *hdr = (uint8_t *) &frame->frame_packet.header;
+     uint8_t *records = hdr + sizeof(MTFrameHeader);
+-    unsigned stride = sizeof(FingerData) + (s->profile->contact_flags ? 2 : 0);
++    unsigned stride = sizeof(FingerData) + (mt_flags(s) ? 2 : 0);
+     int report[MT_MAX_FINGERS];
+     int n = 0, slots, i;
+     uint16_t data_len, checksum;
+@@ -775,7 +780,7 @@ static MTFrame *mt_build_frame(IPodTouchMultitouchState *s,
+         fd->angle = 19317;
+         fd->contactDensity = contact ? 150 : 0;
+ 
+-        if (s->profile->contact_flags) {
++        if (mt_flags(s)) {
+             uint16_t flags = contact ? f->contact_flags : 0;
+             records[i * stride + sizeof(FingerData)] = flags & 0xff;
+             records[i * stride + sizeof(FingerData) + 1] = flags >> 8;
+@@ -1049,8 +1054,9 @@ void ipod_touch_multitouch_set_finger(IPodTouchMultitouchState *s, int slot,
+          * FromEdgeTip mask and bit 2 to FromCorner. Coordinates alone do not
+          * carry that information. A narrow contact ellipse can overlap the
+          * glass edge while its center is just inside the active display. */
+-        bool edge_x = x <= 0.01f || x >= 0.99f;
+-        bool edge_y = y <= 0.01f || y >= 0.99f;
++        float band = s->edge_paths ? 0.03f : 0.01f;       /* there, a finger on a phone's flat screen */
++        bool edge_x = x <= band || x >= 1 - band;
++        bool edge_y = y <= band || y >= 1 - band;
+         f->contact_flags = edge_x && edge_y ? MT_CONTACT_FROM_CORNER :
+                            edge_x || edge_y ? MT_CONTACT_FROM_EDGE_TIP : 0;
+         f->started = false;
+@@ -1325,6 +1331,7 @@ static const VMStateDescription vmstate_ipod_touch_multitouch = {
+ 
+ static const Property ipod_touch_multitouch_properties[] = {
+     DEFINE_PROP_BOOL("hold-atn", IPodTouchMultitouchState, hold_atn, false),
++    DEFINE_PROP_BOOL("edge-paths", IPodTouchMultitouchState, edge_paths, false),
+     DEFINE_PROP_UINT32("report-hz", IPodTouchMultitouchState, report_hz, 0),
+ };
+ 
 diff --git a/hw/arm/ipod_touch_sdio.c b/hw/arm/ipod_touch_sdio.c
 index 5c4deb0..e0cc223 100644
 --- a/hw/arm/ipod_touch_sdio.c
@@ -1002,6 +1051,18 @@ index 7388b08..aca024d 100644
  /* The app's tilt, turn and shake, as the machine's accel-* properties. */
  void lis302dl_add_controls(LIS302DLState *s, Object *machine);
  /* The device's rotation rate (rad/s, device axes) at `now` while an attitude change turns it; false at rest. */
+diff --git a/include/hw/arm/ipod_touch_multitouch.h b/include/hw/arm/ipod_touch_multitouch.h
+index c701b72..69a55dd 100644
+--- a/include/hw/arm/ipod_touch_multitouch.h
++++ b/include/hw/arm/ipod_touch_multitouch.h
+@@ -241,6 +241,7 @@ typedef struct IPodTouchMultitouchState {
+     uint8_t *in_buffer;
+     uint32_t buf_size;
+     uint8_t prev_cmd_log;
++    bool edge_paths;
+     uint32_t buf_ind;
+     uint32_t in_buffer_ind;
+     /* Allocated size of in_buffer. It is reallocated to data_len + 0x10 on an
 diff --git a/include/hw/arm/ipod_touch_sdio.h b/include/hw/arm/ipod_touch_sdio.h
 index 02700fa..406ee01 100644
 --- a/include/hw/arm/ipod_touch_sdio.h

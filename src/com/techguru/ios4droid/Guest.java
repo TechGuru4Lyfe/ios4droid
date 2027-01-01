@@ -111,9 +111,10 @@ final class Guest {
 
     // ---- jailbreak
 
-    /** gala's Cydia bootstrap, made for iPhone3,1 8A293 and working on 9A334 too, at a fixed revision. */
-    static final String CYDIA = "https://raw.githubusercontent.com/codyd51/gala/bb99fd7777727c7ae4368435d6caeccbaa2ac377/assets/Cydia.tar";
-    static final String CYDIA_SHA256 = "e51e57062c55bf81e16648abe6702fe1615683426f520502c3ff142264d1d53d";
+    /** The Cydia bootstrap, at a fixed revision: saurik's freeze.tar, from Legacy iOS Kit. Its Cydia can leave the system's folders
+     *  in place: once those are on the data volume, Safari and Mail fall foul of their sandbox and never open again. */
+    static final String CYDIA = "https://raw.githubusercontent.com/LukeZGD/Legacy-iOS-Kit/4b0a582f4d53e105be373b495734c8ed639fd634/resources/jailbreak/freeze.tar.gz";
+    static final String CYDIA_SHA256 = "15ed578226ffe74371ff7c3d2665a99f181c5597ed1aee5d95a9ef5da17a836f";
 
     static boolean is(File f, String sha256) throws IOException {
         if (!f.exists()) return false;
@@ -126,20 +127,51 @@ final class Guest {
             return s.toString().equals(sha256);
         } catch (GeneralSecurityException e) { throw new IOException(e); }
     }
-    boolean jailbroken() throws IOException { return call("get 0 16 /var/lib/cydia-ios4droid", new byte[0], 30) == 0; }
+    /** Up to 0.4.0 the mark said 1, and Cydia had moved the folders: such a system is jailbroken once more, which mends it. */
+    boolean jailbroken() throws IOException { return call("get 0 16 /var/lib/cydia-ios4droid", new byte[0], 30) == 0 && said.startsWith("2"); }
 
-    void jailbreak(File tar, Progress p) throws IOException {
-        // Cydia moves itself to the data volume, where it must still be able to become root
-        file("/private/etc/fstab", "/dev/disk0s1 / hfs rw 0 1\n/dev/disk0s2 /private/var hfs rw 0 2\n".getBytes(StandardCharsets.US_ASCII), 0644, 0, 0);
-        flush();
-        if (run(60, "/sbin/mount", "-u", "-o", "rw,suid,dev", "/private/var") != 0) throw new IOException("mount: " + said);
-        untar(tar, p);
-        flush();
-        file("/var/lib/cydia-ios4droid", "1\n".getBytes(StandardCharsets.US_ASCII), 0644, 0, 0);
-        flush();
-        run(60, "/bin/su", "mobile", "-c", "/usr/bin/uicache");
-        call("sync", new byte[0], 60);
-        p.at(100);
+    /** Brings back what an older Cydia moved (each folder whole before the link to it goes), and keeps the package list. */
+    private static final String MEND = "for d in /Applications /Library/Ringtones /Library/Wallpaper /usr/include /usr/lib/pam /usr/share /usr/libexec; do\n"
+        + "  [ -h $d ] || continue; t=$(readlink $d); case $t in /var/stash/*) ;; *) continue;; esac\n"
+        + "  rm -rf $d.new; cp -a $t $d.new && rm $d && mv $d.new $d && rm -rf $t || exit 1\n"
+        + "done\nif [ -f /var/lib/dpkg/status ]; then cp /var/lib/dpkg/status /var/lib/dpkg/status.before; fi\nsync\n";
+    /** The packages added since, behind the new list. */
+    private static final String MERGE = "cd /var/lib/dpkg; [ -f status.before ] || exit 0; k=0\n"
+        + "while IFS= read -r l; do\n"
+        + "  case $l in 'Package: '*) if grep -q -x -F \"$l\" status; then k=0; else k=1; fi;; esac\n"
+        + "  if [ $k = 1 ]; then printf '%s\\n' \"$l\"; fi\n"
+        + "done < status.before > status.more; cat status.more >> status; rm status.more status.before\n";
+    /** As Legacy iOS Kit's restores put it in: without the archive's trust store, without Patcyh (for 8.3 and later), and with the
+     *  mark that keeps Cydia from moving folders. */
+    void jailbreak(File gz, Progress p) throws IOException {
+        boolean again = call("get 0 16 /var/lib/cydia-ios4droid", new byte[0], 30) == 0;
+        if (again && run(600, "/bin/bash", "-c", MEND) != 0) throw new IOException("folders: " + said);
+        File tar = new File(gz.getPath() + ".tar");
+        try {
+            try (InputStream in = new java.util.zip.GZIPInputStream(new FileInputStream(gz), 1 << 16); OutputStream o = new FileOutputStream(tar)) {
+                byte[] b = new byte[1 << 16];
+                for (int n; (n = in.read(b)) > 0; ) o.write(b, 0, n);
+            }
+            file("/.cydia_no_stash", new byte[0], 0644, 0, 0);
+            untar(tar, p);
+            StringBuilder s = new StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>Version</key><integer>1</integer><key>Sources</key><dict>");
+            for (String u : new String[] { "http://apt.thebigboss.org/repofiles/cydia/", "http://modmyi.saurik.com/", "http://zodttd.saurik.com/repo/cydia/" })
+                s.append("<key>deb:").append(u).append(":stable</key><dict><key>Type</key><string>deb</string><key>URI</key><string>").append(u)
+                    .append("</string><key>Distribution</key><string>stable</string><key>Sections</key><array><string>main</string></array></dict>");
+            file("/var/lib/cydia/metadata.plist", s.append("</dict></dict></plist>\n").toString().getBytes(StandardCharsets.US_ASCII), 0644, 0, 0);
+            flush();
+            if (again) run(120, "/bin/bash", "-c", MERGE);
+            run(60, "/bin/bash", "/usr/libexec/cydia/firmware.sh");
+            file("/var/lib/cydia-ios4droid", "2\n".getBytes(StandardCharsets.US_ASCII), 0644, 0, 0);
+            flush();
+            for (int i = 0; i < 2; i++) run(120, "/bin/su", "mobile", "-c", "/usr/bin/uicache");     // 7.0's Home screen sees only the second
+            call("sync", new byte[0], 60);
+            p.at(100);
+        } finally { tar.delete(); }
+    }
+    /** What of that archive stays out. */
+    private static boolean out(String path) {
+        return path.startsWith("/private/var/Keychains") || path.contains("patcyh") || path.equals("/private/var/mobile/Library/Preferences/com.apple.springboard.plist");
     }
     private void untar(File tar, Progress p) throws IOException {
         long size = tar.length(), at = 0;
@@ -158,7 +190,17 @@ final class Guest {
                 while (name.endsWith("/")) name = name.substring(0, name.length() - 1);
                 if (name.isEmpty() || name.equals(".")) continue;
                 if (("/" + name + "/").contains("/../")) throw new IOException("archive: " + name);
+                if (link.startsWith("./")) link = link.substring(2);
                 String path = "/" + name;
+                if (out(path)) continue;
+                if (path.equals("/private/var/lib/dpkg/status") || path.equals("/private/var/lib/dpkg/available")) {
+                    byte[] b = new byte[(int) n];
+                    r.readFully(b);
+                    StringBuilder s = new StringBuilder();
+                    for (String x : new String(b, StandardCharsets.UTF_8).split("\n\n")) if (!x.startsWith("Package: com.saurik.patcyh\n")) s.append(x).append("\n\n");
+                    file(path, s.toString().getBytes(StandardCharsets.UTF_8), mode, uid, gid);
+                    continue;
+                }
                 switch (h[156]) {
                     case '5': record('d', path, mode, uid, gid, new byte[0], 0, 0); break;
                     case '2': { byte[] t = link.getBytes(StandardCharsets.UTF_8); record('l', path, 0755, uid, gid, t, 0, t.length); break; }

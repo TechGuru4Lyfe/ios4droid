@@ -22,7 +22,7 @@ for k in ks:
     else: runs.append([k,k+1])
 print(len(runs),runs[:6],runs[-3:])
 import pickle; pickle.dump(m,open(D+'/map.pkl','wb'))
-P2=327789
+P2=struct.unpack_from('<I',pg(0),446+16+8)[0]   # the second partition's first page, from the MBR
 open(D+'/head.bin','wb').write(b''.join(pg(k) for k in range(63)))
 open(D+'/p2.txt','w').write(str(P2)); w=[k-P2 for k in ks if k>=P2]; open(D+'/written.txt','w').write('\n'.join(map(str,w))+'\n'); print('data pages',len(w),'sys',sum(63<=k<P2 for k in ks))
 f=open(f'{A}/bus0-ce0.pages','rb'); f.seek(4091*128*REC); s=bytes(255-b for b in f.read(4096)); v=s[0x38+8:0x38+0x108]; open(D+'/version.bin','wb').write(v[:v.index(0)]); 

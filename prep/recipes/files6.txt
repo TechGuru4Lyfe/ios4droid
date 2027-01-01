@@ -1,0 +1,2 @@
+# installd takes apps without Apple's signature (MISValidateSignatureAndCopyInfo's answer is dropped)
+usr/libexec/installd 69228 0646 0026

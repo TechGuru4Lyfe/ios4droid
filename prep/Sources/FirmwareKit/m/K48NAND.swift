@@ -358,6 +358,8 @@ public enum K48NAND {
     }
 
     /// Lays out user pages (then index pages) into consecutive YaFTL vblocks.
+    nonisolated(unsafe) static var fillLast = false
+
     final class FTLWriter {
         let st: Store, geo: Geometry
         var vblock = 3, j = 0, usn: UInt32 = 1
@@ -688,7 +690,16 @@ public enum K48NAND {
         if let d = dataPages {
             let w = d.written()
             log("data partition: \(d.pages) pages, \(w.count) written (the rest are holes)")
-            for n in w { try d.get(n) { try ftl.user(p2.lba + n, $0) } }
+            for n in w {
+                if fillLast, n == w.last, w.count > 1 {
+                    // empty pages over the end of this block, so that the last block holds only such: the device's FTL moves
+                    // it at its first start, and what moved has to come with a recipe
+                    let fill = geo.dataPages - ftl.j + 7, zero = [UInt8](repeating: 0, count: ps)
+                    guard n - fill > w[w.count - 2] else { throw FirmwareError(.unsupported, "no room to fill the last block") }
+                    for k in n - fill..<n { try zero.withUnsafeBytes { try ftl.user(p2.lba + k, $0) } }
+                }
+                try d.get(n) { try ftl.user(p2.lba + n, $0) }
+            }
         }
         try ftl.indexPages()
         st.close()

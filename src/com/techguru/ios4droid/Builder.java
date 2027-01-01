@@ -105,14 +105,14 @@ public final class Builder {
         return o;
     }
     static byte[] bootSource(ZipFile z, Ios v) throws IOException, GeneralSecurityException {
-        byte[] k = kernel(img3(z, "kernelcache.release.n90", v.kernel)), t = img3(z, FLASH + "DeviceTree.n90ap.img3", v.tree), l = logo(img3(z, FLASH + "applelogo-640x960.s5l8930x.img3", v.logo));
+        byte[] k = kernel(img3(z, "kernelcache.release.n90", v.kernel)), t = img3(z, FLASH + "DeviceTree.n90ap.img3", v.tree), l = logo(img3(z, FLASH + v.logoFile, v.logo));
         byte[] o = Arrays.copyOf(k, k.length + t.length + l.length);
         System.arraycopy(t, 0, o, k.length, t.length);
         System.arraycopy(l, 0, o, k.length + t.length, l.length);
         return o;
     }
 
-    /** encrcdsa: AES-128-CBC per 4 KiB chunk, its IV the HMAC-SHA1 of the chunk's number. */
+    /** encrcdsa: AES-128-CBC per chunk (4 KiB, from iOS 6 on 512 bytes), its IV the HMAC-SHA1 of the chunk's number. */
     static void decryptRoot(ZipFile z, Ios v, File out, Progress p) throws IOException, GeneralSecurityException {
         ZipEntry e = z.getEntry(v.root);
         if (e == null) throw new BadIpsw("no " + v.root);
@@ -128,20 +128,20 @@ public final class Builder {
             if (!new String(h, 0, 8, StandardCharsets.ISO_8859_1).equals("encrcdsa")) throw new BadIpsw(v.root);
             int bs = b.getInt(52);
             long left = b.getLong(56), size = left, skip = b.getLong(64) - 256;
-            if (bs != 4096 || skip < 0) throw new BadIpsw(v.root);
+            if (bs != 4096 && bs != 512 || skip < 0) throw new BadIpsw(v.root);
             while (skip > 0) skip -= in.skipBytes((int) Math.min(skip, 1 << 20));
             byte[] c = new byte[bs], n = new byte[4];
+            Cipher a = Cipher.getInstance("AES/CBC/NoPadding");
             for (int i = 0; left > 0; i++) {
                 int got = 0;
                 for (int r; got < bs && (r = in.read(c, got, bs - got)) > 0; ) got += r;
                 if (got == 0) throw new BadIpsw(v.root + " is short");
                 ByteBuffer.wrap(n).putInt(i);
-                Cipher a = Cipher.getInstance("AES/CBC/NoPadding");
                 a.init(Cipher.DECRYPT_MODE, aes, new IvParameterSpec(mac.doFinal(n), 0, 16));
                 byte[] d = a.doFinal(c, 0, got & ~15);
                 o.write(d, 0, (int) Math.min(left, d.length));
                 left -= d.length;
-                if ((i & 1023) == 0) p.at((int) (100 * (size - left) / size));
+                if ((i & 4095) == 0) p.at((int) (100 * (size - left) / size));
             }
         }
     }
@@ -312,7 +312,7 @@ public final class Builder {
 
     /** iOS 4.0's location service asks this address instead of Apple's (gone since): the app answers there (Link.Places). Same
      *  length, in the volume's locationd; the store keeps every byte inverted. Done once; older devices get it too.
-     *  iOS 5.0's takes it from a preference, which its recipe sets. */
+     *  Later ones take it from a preference, which their recipes set. */
     static void locationServer(File device) throws IOException {
         byte[] old = "https://iphone-services.apple.com/clls/wloc".getBytes(StandardCharsets.US_ASCII), own = "http://10.0.2.100:8080/xxxxxxxxxx/clls/wloc".getBytes(StandardCharsets.US_ASCII), now = new byte[old.length];
         try (RandomAccessFile f = new RandomAccessFile(new File(device, "nand/bus0-ce2.pages"), "rw")) {
@@ -327,13 +327,24 @@ public final class Builder {
     private static final String[] AGENT_FILE = { "bus1-ce3", "bus0-ce0", "bus1-ce3", "bus0-ce0", "bus0-ce1" };
     private static final long[] AGENT_AT = { 84741888, 85282560, 85282560, 84746112, 84746112 };
     private static final String[] AGENT_OLD = { "23c5fc8c2553a682", "c7bd46e69ed02fc9", "68e774407df9efe3", "45b59c01f42b2838", "ab0fe4d764fe9e27" };
-    private static final int AGENT5_PAGES = 16;                 // iOS 5's recipe already has the agent, in a file this long
-    private static String agentFile(Ios v, int i) { int c = (i + 1) % CS; return v == Ios.V4 ? AGENT_FILE[i] : "bus" + c / 4 + "-ce" + c % 4; }
-    private static long agentAt(Ios v, int i) { return v == Ios.V4 ? AGENT_AT[i] : i < 7 ? 55870848 : i < 15 ? 55334400 : 55875072; }
+    /** From iOS 5 on the recipe already has the agent, in a file of 16 pages that goes on from chip to chip, then on the chips'
+     *  other bank, then a page further: the first page's chip and byte, by version. */
+    private static final int AGENT_PAGES = 16;
+    private static final long[][] AGENT_FROM = { null, { 1, 55870848 }, { 5, 92847744 }, { 5, 13934976 } };
+    private static String agentFile(Ios v, int i) {
+        if (v == Ios.V4) return AGENT_FILE[i];
+        int c = (i + (int) AGENT_FROM[v.ordinal()][0]) % CS;
+        return "bus" + c / 4 + "-ce" + c % 4;
+    }
+    private static long agentAt(Ios v, int i) {
+        if (v == Ios.V4) return AGENT_AT[i];
+        int k = i + (int) AGENT_FROM[v.ordinal()][0];
+        return AGENT_FROM[v.ordinal()][1] + (k < CS ? 0 : k < 2 * CS ? -(PAGES - 1) * REC : REC);
+    }
     /** Puts the app's hand inside iOS (guest/agent.c) where CrashHousekeeping lies, which only tidies crash logs and which
      *  iOS starts as root. Older devices get it too, newer ones of it replace it. False where neither is found. */
     static boolean agent(File device, Ios v, byte[] agent) throws IOException, GeneralSecurityException {
-        int pages = v == Ios.V4 ? AGENT_FILE.length : AGENT5_PAGES;
+        int pages = v == Ios.V4 ? AGENT_FILE.length : AGENT_PAGES;
         if (agent.length > (v == Ios.V4 ? 17488 : pages * PS)) throw new IOException("agent");
         byte[] mark = "iOS4Droid guest".getBytes(StandardCharsets.US_ASCII);
         byte[][] now = new byte[pages][PS];

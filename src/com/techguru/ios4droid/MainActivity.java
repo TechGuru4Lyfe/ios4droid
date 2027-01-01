@@ -100,19 +100,22 @@ public final class MainActivity extends Activity implements PhoneView.Keys, Link
         t.setTextColor(0xFFE8B48C);
         t.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
         c.addView(t);
-        LinearLayout both = new LinearLayout(this);
-        both.setPadding(0, dp(18), 0, 0);
-        for (Ios v : Ios.values()) {
-            LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(0, -2, 1);
-            l.setMargins(v == Ios.V4 ? 0 : dp(6), 0, v == Ios.V4 ? dp(6) : 0, 0);
-            both.addView(version(v), l);
+        for (int k = 0; k < Ios.values().length; k += 2) {        // two in a row
+            LinearLayout both = new LinearLayout(this);
+            both.setPadding(0, dp(k == 0 ? 18 : 12), 0, 0);
+            for (int m = k; m < k + 2; m++) {
+                LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(0, -2, 1);
+                l.setMargins(m == k ? 0 : dp(6), 0, m == k ? dp(6) : 0, 0);
+                both.addView(m < Ios.values().length ? version(Ios.values()[m]) : new View(this), l);
+            }
+            c.addView(both, new LinearLayout.LayoutParams(-1, -2));
         }
-        c.addView(both, new LinearLayout.LayoutParams(-1, -2));
         status = new TextView(this);
         status.setTextColor(0xFFD8CFC7);
         status.setTextSize(15);
         status.setPadding(0, dp(18), 0, dp(18));
-        status.setText(message != null ? message : ready() ? getString(R.string.ready, ios.name) + (ios == Ios.V5 && !state.exists() ? "\n\n" + getString(R.string.first5) : "") : getString(ios == Ios.V4 ? R.string.intro : R.string.intro5));
+        status.setText(message != null ? message : ready() ? getString(R.string.ready, ios.name) + (ios != Ios.V4 && !state.exists() ? "\n\n" + getString(ios == Ios.V7 ? R.string.first7 : R.string.first5, ios.name) : "")
+            : getString(new int[] { R.string.intro, R.string.intro5, R.string.intro6, R.string.intro7 }[ios.ordinal()]) + "\n\n" + getString(R.string.needs, ios.name, ios.build, ios.mb / 1000f));
         c.addView(status, new LinearLayout.LayoutParams(-1, -2));
         bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         bar.setVisibility(View.GONE);
@@ -135,7 +138,7 @@ public final class MainActivity extends Activity implements PhoneView.Keys, Link
         root.addView(s);
     }
 
-    /** One of the two tiles that say which iOS the buttons below are about. */
+    /** One of the tiles that say which iOS the buttons below are about. */
     private View version(Ios v) {
         boolean on = v == ios;
         LinearLayout t = new LinearLayout(this);
@@ -178,7 +181,7 @@ public final class MainActivity extends Activity implements PhoneView.Keys, Link
         status.setText(R.string.copying);
     }
     private void prepare(Uri ipsw) {
-        if (getFilesDir().getUsableSpace() < 4000L << 20) { status.setText(R.string.space); return; }
+        if (getFilesDir().getUsableSpace() < (long) ios.mb << 20) { status.setText(getString(R.string.space, ios.mb / 1000f)); return; }
         busy = true;
         working();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -194,7 +197,7 @@ public final class MainActivity extends Activity implements PhoneView.Keys, Link
                     Files.copy(in, copy.toPath());
                 }
                 Ios v = Builder.which(copy);
-                if (v == null) throw new Builder.BadIpsw("iPhone3,1 8A293 / 9A334");
+                if (v == null) throw new Builder.BadIpsw("iPhone3,1 8A293, 9A334, 10A403, 11A465");
                 if (v != ios) {                                // the other version's file: that one, then
                     if (v.ready(getFilesDir())) throw new Builder.BadIpsw("iOS " + v.name);
                     java.util.concurrent.CountDownLatch l = new java.util.concurrent.CountDownLatch(1);
@@ -266,6 +269,7 @@ public final class MainActivity extends Activity implements PhoneView.Keys, Link
                 "-global", "ios-baseband.mcc-mnc=" + ios.mccMnc, "-global", "ios-baseband.imsi=" + ios.imsi,     // a network in a country, or iOS calls its data roaming
                 "-netdev", "user,id=wifi0,lan=off" + (linked ? ",guestfwd=tcp:10.0.2.100:8080-unix-connect:" + run + "/loc" : ""),
                 "-netdev", "user,id=cell0,lan=off" + (linked ? ",guestfwd=tcp:10.0.2.100:8080-unix-connect:" + run + "/loc" : ""));
+            if (ios == Ios.V7) java.util.Collections.addAll(args, "-global", "driver=ipodtouch.multitouch,property=edge-paths,value=on");     // Control Center
             java.util.Collections.addAll(args,
                 "-display", "none", "-audio", audio, "-monitor", "none", "-qmp", "unix:" + ctl + ",server=on,wait=off", "-vnc", "unix:" + vnc,
                 "-serial", "file:" + run + "/serial.log", "-no-reboot");
@@ -380,7 +384,7 @@ public final class MainActivity extends Activity implements PhoneView.Keys, Link
             } catch (InterruptedException e) { how = "?"; }
             String q = tail(new File(run, "qemu.log"), 3000), iOS = tail(new File(run, "serial.log"), 3500);
             boolean fine = mine || q.contains("NAND synced");     // stopped here, or iOS powered itself off
-            String h = how, t = fine ? null : "iOS4Droid 0.4.0, iOS " + ios.name + (calm ? " (safe)" : "") + "\n" + Build.MODEL + ", Android " + Build.VERSION.RELEASE + ", " + Build.DISPLAY
+            String h = how, t = fine ? null : "iOS4Droid 0.5.0, iOS " + ios.name + (calm ? " (safe)" : "") + "\n" + Build.MODEL + ", Android " + Build.VERSION.RELEASE + ", " + Build.DISPLAY
                 + "\n" + how + " after " + ran + " s\n\n== emulator\n" + q + "\n\n== system\n" + crash() + "\n\n== iOS\n" + iOS;
             ui.post(() -> { if (isDestroyed()) return; report = t; setup(fine ? null : getString(R.string.ended, h + ", " + ran + " s")); });
         }, "ended").start();
@@ -463,7 +467,8 @@ public final class MainActivity extends Activity implements PhoneView.Keys, Link
     private void jailbreak() {
         work(R.string.jailbreak, (g, p) -> {
             if (g.jailbroken()) return getString(R.string.jailbreak_already);
-            File f = new File(getFilesDir(), "Cydia.tar");
+            new File(getFilesDir(), "Cydia.tar").delete();             // what 0.4.0 used
+            File f = new File(getFilesDir(), "Cydia.tar.gz");
             if (!Guest.is(f, Guest.CYDIA_SHA256)) {
                 File t = new File(getCacheDir(), "Cydia.part");
                 java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(Guest.CYDIA).openConnection();

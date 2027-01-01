@@ -15,7 +15,9 @@ final class PhoneView extends View {
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final RectF body = new RectF(), glass = new RectF(), screen = new RectF(), r = new RectF();
     private final RectF[] key = new RectF[KEYS], hit = new RectF[KEYS];
-    private final int[] owner = new int[16];          // pointer id -> -1 free, 0..4 a key, 100 + slot a finger
+    private static final int WAITS = -2;
+    private final int[] owner = new int[16];          // pointer id -> -1 free, 0..4 a key, 100 + slot a finger, WAITS on the frame
+    private final float[] fromX = new float[16], fromY = new float[16];      // where a WAITS finger went down; brought to the screen's edge, its first touch
     private final boolean[] pressed = new boolean[KEYS], slot = new boolean[5];
     private boolean silent;
     private Bitmap shell;
@@ -147,7 +149,8 @@ final class PhoneView extends View {
     }
     private void up(MotionEvent e, int i) {
         int id = e.getPointerId(i);
-        if (id >= owner.length || owner[id] < 0) return;
+        if (id >= owner.length) return;
+        if (owner[id] < 0) { owner[id] = -1; return; }
         if (owner[id] >= 100) { int s = owner[id] - 100; out.finger("end", s, nx(e.getX(i)), ny(e.getY(i))); slot[s] = false; }
         else press(owner[id], false);
         owner[id] = -1;
@@ -160,11 +163,18 @@ final class PhoneView extends View {
                 float x = e.getX(i), y = e.getY(i);
                 if (screen.contains(x, y)) {
                     for (int s = 0; s < slot.length; s++) if (!slot[s]) { slot[s] = true; owner[id] = 100 + s; out.finger("begin", s, nx(x), ny(y)); break; }
-                } else for (int k = 0; k < KEYS; k++) if (hit[k].contains(x, y) && !pressed[k]) { owner[id] = k; press(k, true); break; }
+                } else {
+                    owner[id] = WAITS;
+                    fromX[id] = x;
+                    fromY[id] = y;
+                    for (int k = 0; k < KEYS; k++) if (hit[k].contains(x, y) && !pressed[k]) { owner[id] = k; press(k, true); break; }
+                }
                 break;
             case MotionEvent.ACTION_MOVE:
                 for (int n = 0; n < e.getPointerCount(); n++) {
                     int o = e.getPointerId(n) < owner.length ? owner[e.getPointerId(n)] : -1;
+                    if (o == WAITS && screen.contains(e.getX(n), e.getY(n)))     // in from the frame: iOS's own edge gestures start so
+                        for (int s = 0; s < slot.length; s++) if (!slot[s]) { slot[s] = true; owner[e.getPointerId(n)] = 100 + s; out.finger("begin", s, nx(fromX[e.getPointerId(n)]), ny(fromY[e.getPointerId(n)])); break; }
                     if (o >= 100) out.finger("update", o - 100, nx(e.getX(n)), ny(e.getY(n)));
                 }
                 break;
